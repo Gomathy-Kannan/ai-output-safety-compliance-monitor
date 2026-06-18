@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "AI Output Safety & Compliance Decisioning Monitor"
+version = "1.0.0"
+id = "artifacts/ai-compliance-monitor"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18691
+
+[services.development]
+run = "pnpm --filter @workspace/ai-compliance-monitor run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/ai-compliance-monitor", "run", "build" ]
+publicDir = "artifacts/ai-compliance-monitor/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18691"
+BASE_PATH = "/"
