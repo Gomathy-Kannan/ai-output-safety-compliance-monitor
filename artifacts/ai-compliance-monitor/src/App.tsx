@@ -11,7 +11,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { AuditLogEntry, PolicyRule } from "./types";
 
 function App() {
-  const [rules, setRules] = useLocalStorage<PolicyRule[]>("ai-comp-rules-v3", SAMPLE_RULES);
+  const [rules, setRules] = useLocalStorage<PolicyRule[]>("ai-comp-rules-v4", SAMPLE_RULES);
   const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v3", SAMPLE_AUDIT_LOGS);
   const [activeTab, setActiveTab] = useLocalStorage<string>("ai-comp-tab-v3", "evaluate");
 
@@ -65,7 +65,6 @@ function App() {
           <div className="min-h-[calc(100vh-160px)]">
             <TabsContent value="evaluate" className="m-0 border-none outline-none">
               <EvaluateOutput
-                rules={rules}
                 addAuditLog={(log) => setAuditLogs([log, ...auditLogs])}
               />
             </TabsContent>

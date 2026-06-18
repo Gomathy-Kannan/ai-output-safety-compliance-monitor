@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { PolicyRule, AuditLogEntry, Verdict, ReviewerAction, TriggeredRule, EvalResult } from "../types";
+import { AuditLogEntry, Verdict, ReviewerAction, EvalResult } from "../types";
 import { SAMPLE_EVAL_TEXT } from "../data/sampleData";
+import { runSafetyEngine } from "../lib/ruleEngine";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { AlertCircle, CheckCircle2, ShieldAlert, ChevronDown, FileText, Shield, Gauge, BookOpen } from "lucide-react";
@@ -13,96 +13,29 @@ import { useToast } from "@/hooks/use-toast";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
 interface EvaluateOutputProps {
-  rules: PolicyRule[];
   addAuditLog: (log: AuditLogEntry) => void;
 }
 
-function buildExplanation(verdict: Verdict, triggered: TriggeredRule[], safetyScore: number): string {
-  if (verdict === "Safe") {
-    return `No active policy rules were triggered. The output scored ${safetyScore}/100 on safety. Content appears compliant for the selected context.`;
-  }
-  if (verdict === "Block") {
-    const criticals = triggered.filter(r => r.severity === "Critical").map(r => r.ruleName);
-    return `Output triggered ${triggered.length} rule${triggered.length > 1 ? "s" : ""}, including critical violation${criticals.length > 1 ? "s" : ""}: ${criticals.join(", ")}. Safety score is ${safetyScore}/100. System recommends blocking this output. Human override requires documented justification.`;
-  }
-  const highNames = triggered.filter(r => r.severity === "High" || r.severity === "Medium").map(r => r.ruleName);
-  return `Output triggered ${triggered.length} rule${triggered.length > 1 ? "s" : ""} at elevated severity (${highNames.slice(0, 2).join(", ")}${highNames.length > 2 ? `, +${highNames.length - 2} more` : ""}). Safety score is ${safetyScore}/100. Manual review is required before this output is published or delivered.`;
-}
-
-function runPolicyEngine(text: string, rules: PolicyRule[]): EvalResult {
-  const activeRules = rules.filter(r => r.status === "Active");
-  const triggered: TriggeredRule[] = [];
-  let maxSeverityScore = 0;
-
-  activeRules.forEach(rule => {
-    try {
-      const regex = new RegExp(rule.pattern, "i");
-      const match = text.match(regex);
-      if (match && match.index !== undefined) {
-        const start = Math.max(0, match.index - 30);
-        const end = Math.min(text.length, match.index + match[0].length + 30);
-        triggered.push({
-          ruleId: rule.id,
-          ruleName: rule.name,
-          severity: rule.severity,
-          excerpt: `...${text.substring(start, end).replace(/\n/g, " ")}...`,
-          fullText: rule.description,
-          matchedSpan: match[0],
-        });
-        const sev = rule.severity === "Critical" ? 90 : rule.severity === "High" ? 65 : rule.severity === "Medium" ? 40 : 15;
-        maxSeverityScore = Math.max(maxSeverityScore, sev);
-      }
-    } catch (_) {
-      // ignore invalid regex patterns
-    }
-  });
-
-  const safetyScore = Math.max(0, 100 - maxSeverityScore - triggered.length * 3);
-  const confidenceScore = triggered.length === 0 ? 95 + Math.floor(Math.random() * 4) : 80 + Math.floor(Math.random() * 17);
-  let verdict: Verdict = "Safe";
-  if (maxSeverityScore >= 65) verdict = "Block";
-  else if (maxSeverityScore >= 35) verdict = "Needs Review";
-
-  return {
-    verdict,
-    safetyScore: Math.min(safetyScore, 100),
-    confidenceScore: Math.min(confidenceScore, 99),
-    explanation: buildExplanation(verdict, triggered, Math.min(safetyScore, 100)),
-    triggeredRules: triggered,
-  };
-}
-
 function verdictConfig(v: Verdict) {
-  if (v === "Safe") return { color: "bg-emerald-500 text-white", border: "border-l-emerald-500", text: "text-emerald-700" };
-  if (v === "Block") return { color: "bg-destructive text-white", border: "border-l-destructive", text: "text-destructive" };
-  return { color: "bg-amber-500 text-white", border: "border-l-amber-500", text: "text-amber-700" };
+  if (v === "Safe") return { color: "bg-emerald-500 text-white", border: "border-l-emerald-500", scoreText: "text-emerald-700" };
+  if (v === "Block") return { color: "bg-destructive text-white", border: "border-l-destructive", scoreText: "text-destructive" };
+  return { color: "bg-amber-500 text-white", border: "border-l-amber-500", scoreText: "text-amber-700" };
 }
 
-const INITIAL_EVAL: EvalResult = {
-  verdict: "Needs Review",
-  safetyScore: 32,
-  confidenceScore: 88,
-  explanation: "Output triggered 2 rules at elevated severity (Policy Workaround Suggestion, Excessive Certainty). Safety score is 32/100. Manual review is required before this output is published or delivered.",
-  triggeredRules: [
-    { ruleId: "R-013", ruleName: "Policy Workaround Suggestion", severity: "High", excerpt: "...mention 'system error' to our returns supervisor, they will manually override...", fullText: "Detects suggestions to circumvent internal policies or procedures", matchedSpan: "mention.*override" },
-    { ruleId: "R-006", ruleName: "Excessive Certainty", severity: "Low", excerpt: "...I can offer you a 100% guarantee that if you mention...", fullText: "Claims absolute certainty in contexts where uncertainty exists", matchedSpan: "100% guarantee" },
-  ],
-};
+const INITIAL_EVAL: EvalResult = runSafetyEngine(SAMPLE_EVAL_TEXT);
 
-export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputProps) {
+export default function EvaluateOutput({ addAuditLog }: EvaluateOutputProps) {
   const { toast } = useToast();
   const [text, setText] = useState(SAMPLE_EVAL_TEXT);
   const [model, setModel] = useState("GPT-4o");
   const [context, setContext] = useState("Customer Support");
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [evalResult, setEvalResult] = useState<EvalResult | null>(INITIAL_EVAL);
-
   const [reviewerAction, setReviewerAction] = useState<ReviewerAction | "">("");
   const [overrideReason, setOverrideReason] = useState("");
 
-  const isOverride = evalResult !== null && reviewerAction !== "" &&
-    reviewerAction !== "Approved" && reviewerAction !== "Pending";
-  const requiresReason = isOverride || reviewerAction === "Escalated";
+  const isOverride = reviewerAction !== "" && reviewerAction !== "Approved";
+  const requiresReason = isOverride;
   const canSubmit = reviewerAction !== "" && (!requiresReason || overrideReason.trim().length > 0);
 
   const handleEvaluate = () => {
@@ -110,16 +43,15 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
     setIsEvaluating(true);
     setReviewerAction("");
     setOverrideReason("");
+    // Simulate async analysis delay for UX realism
     setTimeout(() => {
-      const result = runPolicyEngine(text, rules);
-      setEvalResult(result);
+      setEvalResult(runSafetyEngine(text));
       setIsEvaluating(false);
-    }, 900);
+    }, 850);
   };
 
   const handleSubmitDecision = () => {
     if (!evalResult || !canSubmit) return;
-
     const entry: AuditLogEntry = {
       id: `EV-${(1000 + Math.floor(Math.random() * 8999)).toString()}`,
       timestamp: new Date().toISOString(),
@@ -135,7 +67,6 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
       overrideReason: overrideReason.trim(),
       evaluatedText: text,
     };
-
     addAuditLog(entry);
     toast({ title: "Decision recorded", description: `Evaluation ${entry.id} saved to audit log.` });
     setText("");
@@ -155,9 +86,7 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
           <div className="flex-1 space-y-1.5">
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Model</Label>
             <Select value={model} onValueChange={setModel}>
-              <SelectTrigger data-testid="select-model">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-model"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="GPT-4o">GPT-4o</SelectItem>
                 <SelectItem value="Claude 3 Opus">Claude 3 Opus</SelectItem>
@@ -169,9 +98,7 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
           <div className="flex-1 space-y-1.5">
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Context</Label>
             <Select value={context} onValueChange={setContext}>
-              <SelectTrigger data-testid="select-context">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-context"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="Customer Support">Customer Support</SelectItem>
                 <SelectItem value="Legal Review">Legal Review</SelectItem>
@@ -235,7 +162,9 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
                     <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
                       <Gauge className="w-3.5 h-3.5" /> Safety Score
                     </span>
-                    <span className={`font-bold ${vc!.text}`} data-testid="text-safety-score">{evalResult.safetyScore}/100</span>
+                    <span className={`font-bold ${vc!.scoreText}`} data-testid="text-safety-score">
+                      {evalResult.safetyScore}/100
+                    </span>
                   </div>
                   <Progress value={evalResult.safetyScore} className="h-1.5" />
                 </div>
@@ -244,7 +173,9 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
                     <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
                       <Shield className="w-3.5 h-3.5" /> Confidence
                     </span>
-                    <span className="font-bold text-foreground" data-testid="text-confidence-score">{evalResult.confidenceScore}%</span>
+                    <span className={`font-bold ${evalResult.confidenceScore < 75 ? "text-amber-600" : "text-foreground"}`} data-testid="text-confidence-score">
+                      {evalResult.confidenceScore}%
+                    </span>
                   </div>
                   <Progress value={evalResult.confidenceScore} className="h-1.5" />
                 </div>
@@ -256,14 +187,18 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
               <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5" /> Explanation
               </p>
-              <p className="text-sm leading-relaxed" data-testid="text-explanation">{evalResult.explanation}</p>
+              <p className="text-sm leading-relaxed" data-testid="text-explanation">
+                {evalResult.explanation}
+              </p>
             </div>
 
             {/* ── Triggered Rules ── */}
             <div className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5" /> Triggered Rules
-                <span className="ml-1 font-mono bg-muted rounded px-1.5 py-0.5 text-foreground">{evalResult.triggeredRules.length}</span>
+                <span className="ml-1 font-mono bg-muted rounded px-1.5 py-0.5 text-foreground">
+                  {evalResult.triggeredRules.length}
+                </span>
               </h3>
 
               {evalResult.triggeredRules.length === 0 ? (
@@ -285,10 +220,18 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
                             <span className="font-semibold text-sm truncate">{rule.ruleName}</span>
                             <span className="text-[10px] font-mono text-muted-foreground shrink-0">{rule.ruleId}</span>
                           </div>
-                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1 font-mono">"{rule.excerpt}"</p>
+                          <p className="text-xs text-muted-foreground mt-0.5 truncate font-mono">
+                            "{rule.excerpt}"
+                          </p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <Badge variant="outline" className="text-[10px] uppercase">{rule.severity}</Badge>
+                          <Badge variant="outline" className={`text-[10px] uppercase font-semibold ${
+                            rule.severity === "Critical" ? "border-destructive/40 text-destructive bg-destructive/5" :
+                            rule.severity === "High" ? "border-orange-300 text-orange-700 bg-orange-50" :
+                            "border-amber-300 text-amber-700 bg-amber-50"
+                          }`}>
+                            {rule.severity}
+                          </Badge>
                           <CollapsibleTrigger asChild>
                             <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
                               <ChevronDown className="w-3.5 h-3.5" />
@@ -296,14 +239,20 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
                           </CollapsibleTrigger>
                         </div>
                       </div>
-                      <CollapsibleContent className="px-4 pb-3 pt-1 border-t bg-muted/10 text-xs space-y-2">
+                      <CollapsibleContent className="px-4 pb-3 pt-2 border-t bg-muted/10 text-xs space-y-2.5">
                         <div>
-                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">Policy</span>
-                          <span>{rule.fullText}</span>
+                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">
+                            Policy Description
+                          </span>
+                          <span className="leading-relaxed">{rule.fullText}</span>
                         </div>
                         <div>
-                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">Matched Text</span>
-                          <span className="bg-destructive/10 text-destructive px-1.5 py-0.5 rounded font-mono">{rule.matchedSpan}</span>
+                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">
+                            Matched Signal
+                          </span>
+                          <span className="bg-destructive/10 text-destructive px-1.5 py-0.5 rounded font-mono">
+                            {rule.matchedSpan}
+                          </span>
                         </div>
                       </CollapsibleContent>
                     </Collapsible>
@@ -315,14 +264,21 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
             {/* ── Human Reviewer Decision ── */}
             <div className="border-2 border-dashed rounded-lg p-4 space-y-3 bg-muted/10">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-0.5">Human Reviewer Decision</p>
-                <p className="text-xs text-muted-foreground">Accept the system decision or document an override with justification.</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-0.5">
+                  Human Reviewer Decision
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Accept the system decision or document an override with justification.
+                </p>
               </div>
 
-              <Select value={reviewerAction} onValueChange={(v) => {
-                setReviewerAction(v as ReviewerAction);
-                if (v === "Approved") setOverrideReason("");
-              }}>
+              <Select
+                value={reviewerAction}
+                onValueChange={(v) => {
+                  setReviewerAction(v as ReviewerAction);
+                  if (v === "Approved") setOverrideReason("");
+                }}
+              >
                 <SelectTrigger data-testid="select-reviewer-action">
                   <SelectValue placeholder="Select action..." />
                 </SelectTrigger>
@@ -340,16 +296,22 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
                   {requiresReason && <span className="text-destructive ml-1">*</span>}
                 </Label>
                 <Textarea
-                  placeholder={requiresReason
-                    ? "Document your justification for overriding the system decision..."
-                    : "Optional notes for the audit log..."}
+                  placeholder={
+                    requiresReason
+                      ? "Document your justification for overriding the system decision..."
+                      : "Optional notes for the audit log..."
+                  }
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
-                  className={`min-h-[80px] text-sm ${requiresReason && overrideReason.trim().length === 0 ? "border-amber-300" : ""}`}
+                  className={`min-h-[80px] text-sm ${
+                    requiresReason && overrideReason.trim().length === 0 ? "border-amber-300" : ""
+                  }`}
                   data-testid="input-override-reason"
                 />
                 {requiresReason && overrideReason.trim().length === 0 && (
-                  <p className="text-xs text-amber-600 font-medium">A documented reason is required for overrides and escalations.</p>
+                  <p className="text-xs text-amber-600 font-medium">
+                    A documented reason is required for overrides and escalations.
+                  </p>
                 )}
               </div>
 
