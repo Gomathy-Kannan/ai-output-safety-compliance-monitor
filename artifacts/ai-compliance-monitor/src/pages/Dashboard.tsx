@@ -86,7 +86,7 @@ export default function Dashboard({ logs, rules }: DashboardProps) {
 
   const overrideRate = useMemo(() => {
     if (logs.length === 0) return 0;
-    const overrides = logs.filter(l => l.reviewerAction.startsWith("Overridden")).length;
+    const overrides = logs.filter(l => l.reviewerAction?.startsWith("Overridden")).length;
     return ((overrides / logs.length) * 100).toFixed(1);
   }, [logs]);
 

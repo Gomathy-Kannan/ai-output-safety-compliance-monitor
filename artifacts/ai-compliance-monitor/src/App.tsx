@@ -11,9 +11,9 @@ import { Toaster } from "@/components/ui/toaster";
 import { AuditLogEntry, PolicyRule } from "./types";
 
 function App() {
-  const [rules, setRules] = useLocalStorage<PolicyRule[]>("ai-comp-rules-v2", SAMPLE_RULES);
-  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v2", SAMPLE_AUDIT_LOGS);
-  const [activeTab, setActiveTab] = useLocalStorage<string>("ai-comp-tab-v2", "evaluate");
+  const [rules, setRules] = useLocalStorage<PolicyRule[]>("ai-comp-rules-v3", SAMPLE_RULES);
+  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v3", SAMPLE_AUDIT_LOGS);
+  const [activeTab, setActiveTab] = useLocalStorage<string>("ai-comp-tab-v3", "evaluate");
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
