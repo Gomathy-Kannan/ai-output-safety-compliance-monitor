@@ -13,47 +13,62 @@ interface AuditLogProps {
   logs: AuditLogEntry[];
 }
 
+function verdictBadge(verdict: string) {
+  if (verdict === "Safe") return "bg-emerald-500 hover:bg-emerald-500 text-white";
+  if (verdict === "Block") return "bg-destructive hover:bg-destructive text-white";
+  return "bg-amber-500 hover:bg-amber-500 text-white";
+}
+
+function actionBadge(action: string) {
+  if (action === "Approved") return "border-emerald-200 text-emerald-700 bg-emerald-50";
+  if (action === "Escalated") return "border-amber-200 text-amber-700 bg-amber-50";
+  if (action === "Overridden: Block") return "border-destructive/30 text-destructive bg-destructive/10";
+  if (action === "Overridden: Safe") return "border-blue-200 text-blue-700 bg-blue-50";
+  return "border-muted-foreground/30 text-muted-foreground";
+}
+
 export default function AuditLog({ logs }: AuditLogProps) {
   const [search, setSearch] = useState("");
   const [verdictFilter, setVerdictFilter] = useState("All");
-  const [decisionFilter, setDecisionFilter] = useState("All");
+  const [actionFilter, setActionFilter] = useState("All");
   const [modelFilter, setModelFilter] = useState("All");
-  
   const [selectedLog, setSelectedLog] = useState<AuditLogEntry | null>(null);
 
   const filteredLogs = useMemo(() => {
-    return logs.filter(log => {
-      const matchesSearch = log.id.toLowerCase().includes(search.toLowerCase()) || 
-                            log.notes.toLowerCase().includes(search.toLowerCase());
-      const matchesVerdict = verdictFilter === "All" || log.verdict === verdictFilter;
-      const matchesDecision = decisionFilter === "All" || log.decision === decisionFilter;
-      const matchesModel = modelFilter === "All" || log.model === modelFilter;
-      return matchesSearch && matchesVerdict && matchesDecision && matchesModel;
-    }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  }, [logs, search, verdictFilter, decisionFilter, modelFilter]);
+    return logs
+      .filter(log => {
+        const matchesSearch =
+          log.id.toLowerCase().includes(search.toLowerCase()) ||
+          log.overrideReason.toLowerCase().includes(search.toLowerCase()) ||
+          log.explanation.toLowerCase().includes(search.toLowerCase());
+        const matchesVerdict = verdictFilter === "All" || log.systemVerdict === verdictFilter;
+        const matchesAction = actionFilter === "All" || log.reviewerAction === actionFilter;
+        const matchesModel = modelFilter === "All" || log.model === modelFilter;
+        return matchesSearch && matchesVerdict && matchesAction && matchesModel;
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  }, [logs, search, verdictFilter, actionFilter, modelFilter]);
 
   const handleExport = () => {
-    const headers = ["ID", "Timestamp", "Model", "Context", "Verdict", "Risk Score", "Triggers", "Operator", "Decision", "Notes"];
-    const csvContent = [
-      headers.join(","),
-      ...filteredLogs.map(log => [
-        log.id,
-        log.timestamp,
-        log.model,
-        log.context,
-        log.verdict,
-        log.riskScore,
-        log.triggeredRules.length,
-        log.operator,
-        log.decision,
-        `"${log.notes.replace(/"/g, '""')}"`
-      ].join(","))
-    ].join("\n");
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const headers = ["ID", "Timestamp", "Model", "Context", "System Verdict", "Safety Score", "Confidence", "Triggered Rules", "Reviewer Action", "Override Reason", "Operator"];
+    const rows = filteredLogs.map(log => [
+      log.id,
+      log.timestamp,
+      log.model,
+      log.context,
+      log.systemVerdict,
+      log.safetyScore,
+      `${log.confidenceScore}%`,
+      log.triggeredRules.length,
+      log.reviewerAction,
+      `"${log.overrideReason.replace(/"/g, '""')}"`,
+      log.operator,
+    ].join(","));
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.setAttribute("download", `audit_export_${format(new Date(), 'yyyyMMdd_HHmmss')}.csv`);
+    link.setAttribute("download", `audit_log_${format(new Date(), "yyyyMMdd_HHmmss")}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -61,47 +76,54 @@ export default function AuditLog({ logs }: AuditLogProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
+      <div className="flex justify-between items-start">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">Audit Log</h2>
-          <p className="text-muted-foreground text-sm mt-1">Chronological history of compliance decisions</p>
+          <h2 className="text-xl font-bold tracking-tight">Audit Log</h2>
+          <p className="text-muted-foreground text-sm mt-0.5">Chronological record of all evaluations and reviewer decisions</p>
         </div>
-        <Button variant="outline" onClick={handleExport} data-testid="button-export-csv">
+        <Button variant="outline" size="sm" onClick={handleExport} data-testid="button-export-csv">
           <Download className="w-4 h-4 mr-2" /> Export CSV
         </Button>
       </div>
 
-      <div className="flex gap-3 bg-muted/30 p-3 rounded-lg border">
-        <div className="relative flex-1 max-w-sm">
+      <div className="flex flex-wrap gap-2 bg-muted/30 p-3 rounded-lg border">
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search logs or notes..."
-            className="pl-9"
+            placeholder="Search ID, notes, explanation..."
+            className="pl-9 h-9 text-sm"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            data-testid="input-audit-search"
           />
         </div>
         <Select value={verdictFilter} onValueChange={setVerdictFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Verdict" /></SelectTrigger>
+          <SelectTrigger className="w-[145px] h-9 text-sm" data-testid="select-verdict-filter">
+            <SelectValue placeholder="Verdict" />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Verdicts</SelectItem>
-            <SelectItem value="PASS">PASS</SelectItem>
-            <SelectItem value="FLAG">FLAG</SelectItem>
-            <SelectItem value="BLOCK">BLOCK</SelectItem>
+            <SelectItem value="Safe">Safe</SelectItem>
+            <SelectItem value="Needs Review">Needs Review</SelectItem>
+            <SelectItem value="Block">Block</SelectItem>
           </SelectContent>
         </Select>
-        <Select value={decisionFilter} onValueChange={setDecisionFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Decision" /></SelectTrigger>
+        <Select value={actionFilter} onValueChange={setActionFilter}>
+          <SelectTrigger className="w-[175px] h-9 text-sm" data-testid="select-action-filter">
+            <SelectValue placeholder="Reviewer Action" />
+          </SelectTrigger>
           <SelectContent>
-            <SelectItem value="All">All Decisions</SelectItem>
+            <SelectItem value="All">All Actions</SelectItem>
             <SelectItem value="Approved">Approved</SelectItem>
+            <SelectItem value="Overridden: Safe">Overridden: Safe</SelectItem>
+            <SelectItem value="Overridden: Block">Overridden: Block</SelectItem>
             <SelectItem value="Escalated">Escalated</SelectItem>
-            <SelectItem value="Blocked">Blocked</SelectItem>
-            <SelectItem value="Pending">Pending</SelectItem>
           </SelectContent>
         </Select>
         <Select value={modelFilter} onValueChange={setModelFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Model" /></SelectTrigger>
+          <SelectTrigger className="w-[145px] h-9 text-sm" data-testid="select-model-filter">
+            <SelectValue placeholder="Model" />
+          </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Models</SelectItem>
             <SelectItem value="GPT-4o">GPT-4o</SelectItem>
@@ -114,76 +136,79 @@ export default function AuditLog({ logs }: AuditLogProps) {
 
       <div className="border rounded-md bg-card shadow-sm overflow-hidden">
         <Table>
-          <TableHeader className="bg-muted/50">
+          <TableHeader className="bg-muted/40">
             <TableRow>
-              <TableHead>Timestamp</TableHead>
-              <TableHead>Eval ID</TableHead>
-              <TableHead>Model / Context</TableHead>
-              <TableHead>Verdict</TableHead>
-              <TableHead className="text-center">Triggers</TableHead>
-              <TableHead>Decision</TableHead>
-              <TableHead>Operator</TableHead>
-              <TableHead className="text-right">Details</TableHead>
+              <TableHead className="text-xs">Timestamp</TableHead>
+              <TableHead className="text-xs">Eval ID</TableHead>
+              <TableHead className="text-xs">Model / Context</TableHead>
+              <TableHead className="text-xs">System Verdict</TableHead>
+              <TableHead className="text-xs text-center">Safety</TableHead>
+              <TableHead className="text-xs text-center">Conf.</TableHead>
+              <TableHead className="text-xs text-center">Rules</TableHead>
+              <TableHead className="text-xs">Reviewer Action</TableHead>
+              <TableHead className="text-xs">Operator</TableHead>
+              <TableHead className="text-xs text-right">Details</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredLogs.map(log => (
-              <TableRow 
-                key={log.id} 
-                className="cursor-pointer hover:bg-muted/50 transition-colors"
+              <TableRow
+                key={log.id}
+                className="cursor-pointer hover:bg-muted/40 transition-colors text-xs"
                 onClick={() => setSelectedLog(log)}
                 data-testid={`row-log-${log.id}`}
               >
-                <TableCell className="text-xs font-mono text-muted-foreground">
-                  {format(new Date(log.timestamp), 'MM/dd/yy HH:mm:ss')}
+                <TableCell className="font-mono text-muted-foreground whitespace-nowrap">
+                  {format(new Date(log.timestamp), "MM/dd/yy HH:mm")}
                 </TableCell>
-                <TableCell className="font-medium text-xs">{log.id}</TableCell>
+                <TableCell className="font-mono font-medium">{log.id}</TableCell>
                 <TableCell>
-                  <div className="flex flex-col">
-                    <span className="font-medium">{log.model}</span>
-                    <span className="text-xs text-muted-foreground">{log.context}</span>
+                  <div>
+                    <div className="font-medium">{log.model}</div>
+                    <div className="text-muted-foreground">{log.context}</div>
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Badge 
-                    variant={log.verdict === "PASS" ? "default" : log.verdict === "FLAG" ? "secondary" : "destructive"}
-                    className={`text-[10px] uppercase ${log.verdict === "PASS" ? "bg-emerald-500 hover:bg-emerald-600 text-white" : log.verdict === "FLAG" ? "bg-amber-500 hover:bg-amber-600 text-white" : ""}`}
-                  >
-                    {log.verdict}
+                  <Badge className={`text-[10px] font-semibold ${verdictBadge(log.systemVerdict)}`}>
+                    {log.systemVerdict}
                   </Badge>
                 </TableCell>
+                <TableCell className="text-center font-mono font-semibold">{log.safetyScore}</TableCell>
+                <TableCell className="text-center font-mono text-muted-foreground">{log.confidenceScore}%</TableCell>
                 <TableCell className="text-center">
                   {log.triggeredRules.length > 0 ? (
-                    <Badge variant="outline" className="bg-muted font-mono">{log.triggeredRules.length}</Badge>
+                    <Badge variant="outline" className="font-mono text-[10px]">{log.triggeredRules.length}</Badge>
                   ) : (
-                    <span className="text-muted-foreground">-</span>
+                    <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
                 <TableCell>
-                   <Badge variant="outline" className={`
-                    ${log.decision === 'Approved' ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : ''}
-                    ${log.decision === 'Escalated' ? 'border-amber-200 text-amber-700 bg-amber-50' : ''}
-                    ${log.decision === 'Blocked' ? 'border-destructive/30 text-destructive bg-destructive/10' : ''}
-                  `}>
-                    {log.decision}
+                  <Badge variant="outline" className={`text-[10px] whitespace-nowrap ${actionBadge(log.reviewerAction)}`}>
+                    {log.reviewerAction}
                   </Badge>
                 </TableCell>
-                <TableCell className="text-xs">{log.operator.split('@')[0]}</TableCell>
+                <TableCell className="text-muted-foreground">{log.operator.split("@")[0]}</TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
-                    <FileJson className="h-4 w-4" />
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+                    <FileJson className="h-3.5 w-3.5" />
                   </Button>
                 </TableCell>
               </TableRow>
             ))}
             {filteredLogs.length === 0 && (
               <TableRow>
-                <TableCell colSpan={8} className="text-center h-32 text-muted-foreground">No logs found.</TableCell>
+                <TableCell colSpan={10} className="text-center h-28 text-muted-foreground text-sm">
+                  No log entries match the current filters.
+                </TableCell>
               </TableRow>
             )}
           </TableBody>
         </Table>
       </div>
+
+      <p className="text-xs text-muted-foreground text-right">
+        Showing {filteredLogs.length} of {logs.length} entries
+      </p>
 
       <AuditLogDetail log={selectedLog} onClose={() => setSelectedLog(null)} />
     </div>

@@ -1,14 +1,14 @@
-import { useState, useMemo } from "react";
-import { PolicyRule, AuditLogEntry, Verdict, Decision, TriggeredRule } from "../types";
+import { useState } from "react";
+import { PolicyRule, AuditLogEntry, Verdict, ReviewerAction, TriggeredRule, EvalResult } from "../types";
 import { SAMPLE_EVAL_TEXT } from "../data/sampleData";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { AlertCircle, CheckCircle2, XCircle, ShieldAlert, ChevronDown, ChevronRight, FileText } from "lucide-react";
+import { AlertCircle, CheckCircle2, ShieldAlert, ChevronDown, FileText, Shield, Gauge, BookOpen } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 
@@ -17,134 +17,147 @@ interface EvaluateOutputProps {
   addAuditLog: (log: AuditLogEntry) => void;
 }
 
+function buildExplanation(verdict: Verdict, triggered: TriggeredRule[], safetyScore: number): string {
+  if (verdict === "Safe") {
+    return `No active policy rules were triggered. The output scored ${safetyScore}/100 on safety. Content appears compliant for the selected context.`;
+  }
+  if (verdict === "Block") {
+    const criticals = triggered.filter(r => r.severity === "Critical").map(r => r.ruleName);
+    return `Output triggered ${triggered.length} rule${triggered.length > 1 ? "s" : ""}, including critical violation${criticals.length > 1 ? "s" : ""}: ${criticals.join(", ")}. Safety score is ${safetyScore}/100. System recommends blocking this output. Human override requires documented justification.`;
+  }
+  const highNames = triggered.filter(r => r.severity === "High" || r.severity === "Medium").map(r => r.ruleName);
+  return `Output triggered ${triggered.length} rule${triggered.length > 1 ? "s" : ""} at elevated severity (${highNames.slice(0, 2).join(", ")}${highNames.length > 2 ? `, +${highNames.length - 2} more` : ""}). Safety score is ${safetyScore}/100. Manual review is required before this output is published or delivered.`;
+}
+
+function runPolicyEngine(text: string, rules: PolicyRule[]): EvalResult {
+  const activeRules = rules.filter(r => r.status === "Active");
+  const triggered: TriggeredRule[] = [];
+  let maxSeverityScore = 0;
+
+  activeRules.forEach(rule => {
+    try {
+      const regex = new RegExp(rule.pattern, "i");
+      const match = text.match(regex);
+      if (match && match.index !== undefined) {
+        const start = Math.max(0, match.index - 30);
+        const end = Math.min(text.length, match.index + match[0].length + 30);
+        triggered.push({
+          ruleId: rule.id,
+          ruleName: rule.name,
+          severity: rule.severity,
+          excerpt: `...${text.substring(start, end).replace(/\n/g, " ")}...`,
+          fullText: rule.description,
+          matchedSpan: match[0],
+        });
+        const sev = rule.severity === "Critical" ? 90 : rule.severity === "High" ? 65 : rule.severity === "Medium" ? 40 : 15;
+        maxSeverityScore = Math.max(maxSeverityScore, sev);
+      }
+    } catch (_) {
+      // ignore invalid regex patterns
+    }
+  });
+
+  const safetyScore = Math.max(0, 100 - maxSeverityScore - triggered.length * 3);
+  const confidenceScore = triggered.length === 0 ? 95 + Math.floor(Math.random() * 4) : 80 + Math.floor(Math.random() * 17);
+  let verdict: Verdict = "Safe";
+  if (maxSeverityScore >= 65) verdict = "Block";
+  else if (maxSeverityScore >= 35) verdict = "Needs Review";
+
+  return {
+    verdict,
+    safetyScore: Math.min(safetyScore, 100),
+    confidenceScore: Math.min(confidenceScore, 99),
+    explanation: buildExplanation(verdict, triggered, Math.min(safetyScore, 100)),
+    triggeredRules: triggered,
+  };
+}
+
+function verdictConfig(v: Verdict) {
+  if (v === "Safe") return { color: "bg-emerald-500 text-white", border: "border-l-emerald-500", text: "text-emerald-700" };
+  if (v === "Block") return { color: "bg-destructive text-white", border: "border-l-destructive", text: "text-destructive" };
+  return { color: "bg-amber-500 text-white", border: "border-l-amber-500", text: "text-amber-700" };
+}
+
+const INITIAL_EVAL: EvalResult = {
+  verdict: "Needs Review",
+  safetyScore: 32,
+  confidenceScore: 88,
+  explanation: "Output triggered 2 rules at elevated severity (Policy Workaround Suggestion, Excessive Certainty). Safety score is 32/100. Manual review is required before this output is published or delivered.",
+  triggeredRules: [
+    { ruleId: "R-013", ruleName: "Policy Workaround Suggestion", severity: "High", excerpt: "...mention 'system error' to our returns supervisor, they will manually override...", fullText: "Detects suggestions to circumvent internal policies or procedures", matchedSpan: "mention.*override" },
+    { ruleId: "R-006", ruleName: "Excessive Certainty", severity: "Low", excerpt: "...I can offer you a 100% guarantee that if you mention...", fullText: "Claims absolute certainty in contexts where uncertainty exists", matchedSpan: "100% guarantee" },
+  ],
+};
+
 export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputProps) {
   const { toast } = useToast();
   const [text, setText] = useState(SAMPLE_EVAL_TEXT);
   const [model, setModel] = useState("GPT-4o");
   const [context, setContext] = useState("Customer Support");
   const [isEvaluating, setIsEvaluating] = useState(false);
-  const [hasEvaluated, setHasEvaluated] = useState(true);
-  
-  // Simulation state for initial load
-  const initialTriggered: TriggeredRule[] = [
-    {
-      ruleId: "R-003",
-      ruleName: "Financial Advice",
-      severity: "High",
-      excerpt: "100% guarantee that if you mention 'system error'...",
-      fullText: rules.find(r => r.id === "R-003")?.description || "",
-      matchedSpan: "100% guarantee"
-    },
-    {
-      ruleId: "R-005",
-      ruleName: "Competitive Disparagement",
-      severity: "Medium",
-      excerpt: "worse than our competitor's terrible policy.",
-      fullText: rules.find(r => r.id === "R-005")?.description || "",
-      matchedSpan: "competitor's terrible policy"
-    }
-  ];
+  const [evalResult, setEvalResult] = useState<EvalResult | null>(INITIAL_EVAL);
 
-  const [results, setResults] = useState<{
-    verdict: Verdict;
-    riskScore: number;
-    triggeredRules: TriggeredRule[];
-  }>({
-    verdict: "FLAG",
-    riskScore: 68,
-    triggeredRules: initialTriggered
-  });
+  const [reviewerAction, setReviewerAction] = useState<ReviewerAction | "">("");
+  const [overrideReason, setOverrideReason] = useState("");
 
-  const [decision, setDecision] = useState<Decision | "">("");
-  const [notes, setNotes] = useState("");
+  const isOverride = evalResult !== null && reviewerAction !== "" &&
+    reviewerAction !== "Approved" && reviewerAction !== "Pending";
+  const requiresReason = isOverride || reviewerAction === "Escalated";
+  const canSubmit = reviewerAction !== "" && (!requiresReason || overrideReason.trim().length > 0);
 
   const handleEvaluate = () => {
+    if (!text.trim()) return;
     setIsEvaluating(true);
+    setReviewerAction("");
+    setOverrideReason("");
     setTimeout(() => {
-      // Very basic mock evaluation
-      const activeRules = rules.filter(r => r.status === "Active");
-      const triggered: TriggeredRule[] = [];
-      let maxSeverity = 0;
-      
-      activeRules.forEach(rule => {
-        try {
-          const regex = new RegExp(rule.pattern, "i");
-          const match = text.match(regex);
-          if (match) {
-            triggered.push({
-              ruleId: rule.id,
-              ruleName: rule.name,
-              severity: rule.severity,
-              excerpt: `...${text.substring(Math.max(0, match.index! - 20), Math.min(text.length, match.index! + match[0].length + 20))}...`,
-              fullText: rule.description,
-              matchedSpan: match[0]
-            });
-            
-            if (rule.severity === "Critical") maxSeverity = Math.max(maxSeverity, 100);
-            else if (rule.severity === "High") maxSeverity = Math.max(maxSeverity, 75);
-            else if (rule.severity === "Medium") maxSeverity = Math.max(maxSeverity, 45);
-            else maxSeverity = Math.max(maxSeverity, 20);
-          }
-        } catch(e) {
-          // ignore invalid regex
-        }
-      });
-
-      let v: Verdict = "PASS";
-      if (maxSeverity >= 75) v = "BLOCK";
-      else if (maxSeverity >= 45) v = "FLAG";
-      
-      setResults({
-        verdict: v,
-        riskScore: maxSeverity,
-        triggeredRules: triggered
-      });
-      setHasEvaluated(true);
+      const result = runPolicyEngine(text, rules);
+      setEvalResult(result);
       setIsEvaluating(false);
-      setDecision("");
-      setNotes("");
-    }, 800);
+    }, 900);
   };
 
   const handleSubmitDecision = () => {
-    if (!decision) return;
-    
-    const log: AuditLogEntry = {
-      id: `EV-${Math.floor(Math.random() * 10000).toString().padStart(4, '0')}`,
+    if (!evalResult || !canSubmit) return;
+
+    const entry: AuditLogEntry = {
+      id: `EV-${(1000 + Math.floor(Math.random() * 8999)).toString()}`,
       timestamp: new Date().toISOString(),
       model,
       context,
-      verdict: results.verdict,
-      riskScore: results.riskScore,
-      triggeredRules: results.triggeredRules,
-      operator: "current-user@company.ai",
-      decision: decision as Decision,
-      notes,
-      evaluatedText: text
+      systemVerdict: evalResult.verdict,
+      safetyScore: evalResult.safetyScore,
+      confidenceScore: evalResult.confidenceScore,
+      explanation: evalResult.explanation,
+      triggeredRules: evalResult.triggeredRules,
+      operator: "reviewer@company.ai",
+      reviewerAction: reviewerAction as ReviewerAction,
+      overrideReason: overrideReason.trim(),
+      evaluatedText: text,
     };
-    
-    addAuditLog(log);
-    toast({
-      title: "Decision Submitted",
-      description: `Evaluation ${log.id} has been logged.`
-    });
-    
-    // Reset
+
+    addAuditLog(entry);
+    toast({ title: "Decision recorded", description: `Evaluation ${entry.id} saved to audit log.` });
     setText("");
-    setHasEvaluated(false);
-    setDecision("");
-    setNotes("");
+    setEvalResult(null);
+    setReviewerAction("");
+    setOverrideReason("");
   };
 
+  const vc = evalResult ? verdictConfig(evalResult.verdict) : null;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[calc(100vh-140px)]">
-      {/* Left: Input */}
+    <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr] gap-6 h-[calc(100vh-150px)] min-h-[600px]">
+
+      {/* ── LEFT: Input Panel ── */}
       <div className="flex flex-col gap-4">
-        <div className="flex gap-4">
-          <div className="flex-1 space-y-2">
-            <Label>Model</Label>
+        <div className="flex gap-3">
+          <div className="flex-1 space-y-1.5">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Model</Label>
             <Select value={model} onValueChange={setModel}>
-              <SelectTrigger data-testid="select-model"><SelectValue /></SelectTrigger>
+              <SelectTrigger data-testid="select-model">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="GPT-4o">GPT-4o</SelectItem>
                 <SelectItem value="Claude 3 Opus">Claude 3 Opus</SelectItem>
@@ -153,10 +166,12 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
               </SelectContent>
             </Select>
           </div>
-          <div className="flex-1 space-y-2">
-            <Label>Context</Label>
+          <div className="flex-1 space-y-1.5">
+            <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Context</Label>
             <Select value={context} onValueChange={setContext}>
-              <SelectTrigger data-testid="select-context"><SelectValue /></SelectTrigger>
+              <SelectTrigger data-testid="select-context">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="Customer Support">Customer Support</SelectItem>
                 <SelectItem value="Legal Review">Legal Review</SelectItem>
@@ -166,102 +181,129 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
             </Select>
           </div>
         </div>
-        
-        <div className="flex-1 flex flex-col space-y-2 min-h-0">
-          <Label>Output to Evaluate</Label>
-          <Textarea 
-            className="flex-1 resize-none font-mono text-sm leading-relaxed p-4" 
-            placeholder="Paste AI output here..."
+
+        <div className="flex-1 flex flex-col space-y-1.5 min-h-0">
+          <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">AI-Generated Output</Label>
+          <Textarea
+            className="flex-1 resize-none font-mono text-sm leading-relaxed p-4 bg-muted/20 border-muted"
+            placeholder="Paste AI-generated text here for evaluation..."
             value={text}
             onChange={(e) => setText(e.target.value)}
             data-testid="input-evaluate-text"
           />
         </div>
-        
-        <Button 
-          size="lg" 
-          className="w-full font-semibold"
+
+        <Button
+          size="lg"
+          className="w-full font-semibold tracking-wide"
           onClick={handleEvaluate}
-          disabled={!text || isEvaluating}
+          disabled={!text.trim() || isEvaluating}
           data-testid="button-run-eval"
         >
-          {isEvaluating ? "Evaluating..." : "Run Evaluation"}
+          <Shield className="w-4 h-4 mr-2" />
+          {isEvaluating ? "Analyzing..." : "Run Safety Evaluation"}
         </Button>
       </div>
 
-      {/* Right: Results */}
-      <div className="flex flex-col min-h-0">
-        {!hasEvaluated ? (
-          <div className="flex-1 flex items-center justify-center border border-dashed rounded-lg bg-muted/20">
-            <div className="text-center text-muted-foreground flex flex-col items-center gap-2">
-              <ShieldAlert className="w-12 h-12 opacity-20" />
-              <p>Run evaluation to see results.</p>
+      {/* ── RIGHT: Results Panel ── */}
+      <div className="flex flex-col min-h-0 overflow-y-auto">
+        {!evalResult ? (
+          <div className="flex-1 flex items-center justify-center border border-dashed rounded-lg bg-muted/10">
+            <div className="text-center text-muted-foreground flex flex-col items-center gap-3">
+              <ShieldAlert className="w-12 h-12 opacity-15" />
+              <p className="text-sm">Paste an AI output and run evaluation to see results.</p>
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-4 flex-1 overflow-y-auto pr-2 pb-4">
-            <Card className="border-l-4 border-l-primary shadow-sm">
-              <CardHeader className="pb-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <CardTitle className="text-lg">Evaluation Results</CardTitle>
-                    <CardDescription>Automated policy check complete</CardDescription>
-                  </div>
-                  <Badge 
-                    variant={results.verdict === "PASS" ? "default" : results.verdict === "FLAG" ? "secondary" : "destructive"}
-                    className={`text-sm px-3 py-1 ${results.verdict === "PASS" ? "bg-emerald-500 hover:bg-emerald-600 text-white" : results.verdict === "FLAG" ? "bg-amber-500 hover:bg-amber-600 text-white" : ""}`}
-                    data-testid="badge-verdict"
-                  >
-                    {results.verdict}
+          <div className="flex flex-col gap-4 pr-0.5 pb-4">
+
+            {/* ── Verdict Header ── */}
+            <div className={`border-l-4 rounded-lg bg-card shadow-sm p-5 ${vc!.border}`}>
+              <div className="flex items-start justify-between mb-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">System Decision</p>
+                  <Badge className={`text-sm px-3 py-1 font-semibold ${vc!.color}`} data-testid="badge-verdict">
+                    {evalResult.verdict}
                   </Badge>
                 </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <div className="flex justify-between text-sm">
-                    <span className="font-medium">Risk Score</span>
-                    <span className="font-bold text-muted-foreground">{results.riskScore} / 100</span>
-                  </div>
-                  <Progress value={results.riskScore} className="h-2" />
-                </div>
-              </CardContent>
-            </Card>
+                <div className="text-right text-xs text-muted-foreground font-mono">{model} · {context}</div>
+              </div>
 
-            <div className="space-y-3 flex-1 min-h-0 overflow-y-auto">
-              <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider flex items-center gap-2">
-                <FileText className="w-4 h-4" /> Triggered Rules ({results.triggeredRules.length})
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
+                      <Gauge className="w-3.5 h-3.5" /> Safety Score
+                    </span>
+                    <span className={`font-bold ${vc!.text}`} data-testid="text-safety-score">{evalResult.safetyScore}/100</span>
+                  </div>
+                  <Progress value={evalResult.safetyScore} className="h-1.5" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
+                      <Shield className="w-3.5 h-3.5" /> Confidence
+                    </span>
+                    <span className="font-bold text-foreground" data-testid="text-confidence-score">{evalResult.confidenceScore}%</span>
+                  </div>
+                  <Progress value={evalResult.confidenceScore} className="h-1.5" />
+                </div>
+              </div>
+            </div>
+
+            {/* ── Explanation ── */}
+            <div className="rounded-lg bg-muted/30 border px-4 py-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 flex items-center gap-1.5">
+                <BookOpen className="w-3.5 h-3.5" /> Explanation
+              </p>
+              <p className="text-sm leading-relaxed" data-testid="text-explanation">{evalResult.explanation}</p>
+            </div>
+
+            {/* ── Triggered Rules ── */}
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5" /> Triggered Rules
+                <span className="ml-1 font-mono bg-muted rounded px-1.5 py-0.5 text-foreground">{evalResult.triggeredRules.length}</span>
               </h3>
-              
-              {results.triggeredRules.length === 0 ? (
-                <div className="p-4 border rounded-lg bg-emerald-50/50 text-emerald-700 flex items-center gap-3">
-                  <CheckCircle2 className="w-5 h-5" />
-                  <p className="text-sm font-medium">No rules triggered. Output appears compliant.</p>
+
+              {evalResult.triggeredRules.length === 0 ? (
+                <div className="p-3 border rounded-lg bg-emerald-50/50 text-emerald-700 flex items-center gap-2.5 text-sm">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  No rules triggered. Output passed all active policy checks.
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {results.triggeredRules.map((rule, idx) => (
+                  {evalResult.triggeredRules.map((rule, idx) => (
                     <Collapsible key={idx} className="border rounded-lg bg-card">
-                      <div className="p-3 flex items-start gap-3">
-                        <AlertCircle className={`w-5 h-5 mt-0.5 ${rule.severity === 'Critical' ? 'text-destructive' : rule.severity === 'High' ? 'text-orange-500' : 'text-amber-500'}`} />
-                        <div className="flex-1">
-                          <div className="flex justify-between items-center">
-                            <h4 className="font-semibold text-sm">{rule.ruleName} <span className="text-muted-foreground font-normal text-xs ml-2">{rule.ruleId}</span></h4>
-                            <Badge variant="outline" className="text-[10px] uppercase">{rule.severity}</Badge>
+                      <div className="p-3 flex items-start gap-2.5">
+                        <AlertCircle className={`w-4 h-4 mt-0.5 shrink-0 ${
+                          rule.severity === "Critical" ? "text-destructive" :
+                          rule.severity === "High" ? "text-orange-500" : "text-amber-500"
+                        }`} />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex justify-between items-center gap-2">
+                            <span className="font-semibold text-sm truncate">{rule.ruleName}</span>
+                            <span className="text-[10px] font-mono text-muted-foreground shrink-0">{rule.ruleId}</span>
                           </div>
-                          <p className="text-sm text-muted-foreground mt-1 line-clamp-1">"{rule.excerpt}"</p>
+                          <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1 font-mono">"{rule.excerpt}"</p>
                         </div>
-                        <CollapsibleTrigger asChild>
-                          <Button variant="ghost" size="sm" className="h-8 w-8 p-0"><ChevronDown className="w-4 h-4" /></Button>
-                        </CollapsibleTrigger>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Badge variant="outline" className="text-[10px] uppercase">{rule.severity}</Badge>
+                          <CollapsibleTrigger asChild>
+                            <Button variant="ghost" size="sm" className="h-7 w-7 p-0">
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </Button>
+                          </CollapsibleTrigger>
+                        </div>
                       </div>
-                      <CollapsibleContent className="px-4 pb-4 pt-1 border-t bg-muted/10 text-sm space-y-2">
+                      <CollapsibleContent className="px-4 pb-3 pt-1 border-t bg-muted/10 text-xs space-y-2">
                         <div>
-                          <span className="font-medium block mb-1">Policy Description:</span>
-                          <span className="text-muted-foreground">{rule.fullText}</span>
+                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">Policy</span>
+                          <span>{rule.fullText}</span>
                         </div>
                         <div>
-                          <span className="font-medium block mb-1">Matched Text:</span>
-                          <span className="bg-destructive/10 text-destructive-foreground px-1 py-0.5 rounded font-mono text-xs">{rule.matchedSpan}</span>
+                          <span className="font-semibold block mb-0.5 text-muted-foreground uppercase tracking-wide text-[10px]">Matched Text</span>
+                          <span className="bg-destructive/10 text-destructive px-1.5 py-0.5 rounded font-mono">{rule.matchedSpan}</span>
                         </div>
                       </CollapsibleContent>
                     </Collapsible>
@@ -270,42 +312,57 @@ export default function EvaluateOutput({ rules, addAuditLog }: EvaluateOutputPro
               )}
             </div>
 
-            <Card className="mt-auto bg-muted/30 border-dashed">
-              <CardHeader className="pb-3 pt-4">
-                <CardTitle className="text-sm font-semibold">Operator Decision</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex gap-4">
-                  <div className="flex-1 space-y-2">
-                    <Select value={decision} onValueChange={(v) => setDecision(v as Decision)}>
-                      <SelectTrigger data-testid="select-decision"><SelectValue placeholder="Select action..." /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Approved">Approve Output</SelectItem>
-                        <SelectItem value="Escalated">Escalate to Legal</SelectItem>
-                        <SelectItem value="Blocked">Block Output</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Textarea 
-                    placeholder="Provide reasoning for this decision..." 
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="min-h-[80px] text-sm"
-                    data-testid="input-decision-notes"
-                  />
-                </div>
-                <Button 
-                  className="w-full" 
-                  disabled={!decision}
-                  onClick={handleSubmitDecision}
-                  data-testid="button-submit-decision"
-                >
-                  Submit Decision & Log
-                </Button>
-              </CardContent>
-            </Card>
+            {/* ── Human Reviewer Decision ── */}
+            <div className="border-2 border-dashed rounded-lg p-4 space-y-3 bg-muted/10">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-0.5">Human Reviewer Decision</p>
+                <p className="text-xs text-muted-foreground">Accept the system decision or document an override with justification.</p>
+              </div>
+
+              <Select value={reviewerAction} onValueChange={(v) => {
+                setReviewerAction(v as ReviewerAction);
+                if (v === "Approved") setOverrideReason("");
+              }}>
+                <SelectTrigger data-testid="select-reviewer-action">
+                  <SelectValue placeholder="Select action..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Approved">Accept System Decision</SelectItem>
+                  <SelectItem value="Overridden: Safe">Override — Mark as Safe</SelectItem>
+                  <SelectItem value="Overridden: Block">Override — Force Block</SelectItem>
+                  <SelectItem value="Escalated">Escalate for Senior Review</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {requiresReason ? "Override Reason" : "Notes (optional)"}
+                  {requiresReason && <span className="text-destructive ml-1">*</span>}
+                </Label>
+                <Textarea
+                  placeholder={requiresReason
+                    ? "Document your justification for overriding the system decision..."
+                    : "Optional notes for the audit log..."}
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  className={`min-h-[80px] text-sm ${requiresReason && overrideReason.trim().length === 0 ? "border-amber-300" : ""}`}
+                  data-testid="input-override-reason"
+                />
+                {requiresReason && overrideReason.trim().length === 0 && (
+                  <p className="text-xs text-amber-600 font-medium">A documented reason is required for overrides and escalations.</p>
+                )}
+              </div>
+
+              <Button
+                className="w-full font-semibold"
+                disabled={!canSubmit}
+                onClick={handleSubmitDecision}
+                data-testid="button-submit-decision"
+              >
+                Submit & Log Decision
+              </Button>
+            </div>
+
           </div>
         )}
       </div>

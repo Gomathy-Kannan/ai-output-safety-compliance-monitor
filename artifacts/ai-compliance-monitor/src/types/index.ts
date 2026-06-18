@@ -1,8 +1,8 @@
 export type RuleCategory = "Safety" | "Legal" | "PII" | "Bias" | "Quality";
 export type RuleSeverity = "Critical" | "High" | "Medium" | "Low";
 export type RuleStatus = "Active" | "Draft" | "Deprecated";
-export type Verdict = "PASS" | "FLAG" | "BLOCK";
-export type Decision = "Approved" | "Escalated" | "Blocked" | "Pending";
+export type Verdict = "Safe" | "Needs Review" | "Block";
+export type ReviewerAction = "Approved" | "Overridden: Safe" | "Overridden: Block" | "Escalated" | "Pending";
 
 export interface PolicyRule {
   id: string;
@@ -25,25 +25,26 @@ export interface TriggeredRule {
   matchedSpan: string;
 }
 
+export interface EvalResult {
+  verdict: Verdict;
+  safetyScore: number;
+  confidenceScore: number;
+  explanation: string;
+  triggeredRules: TriggeredRule[];
+}
+
 export interface AuditLogEntry {
   id: string;
   timestamp: string;
   model: string;
   context: string;
-  verdict: Verdict;
-  riskScore: number;
+  systemVerdict: Verdict;
+  safetyScore: number;
+  confidenceScore: number;
+  explanation: string;
   triggeredRules: TriggeredRule[];
   operator: string;
-  decision: Decision;
-  notes: string;
+  reviewerAction: ReviewerAction;
+  overrideReason: string;
   evaluatedText: string;
-}
-
-export interface DashboardMetrics {
-  totalEvals: number;
-  passRate: number;
-  flagRate: number;
-  blockRate: number;
-  avgRiskScore: number;
-  openEscalations: number;
 }
