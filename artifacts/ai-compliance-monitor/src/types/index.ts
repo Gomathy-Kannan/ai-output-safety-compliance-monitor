@@ -2,7 +2,7 @@ export type RuleCategory = "Safety" | "Legal" | "PII" | "Bias" | "Quality";
 export type RuleSeverity = "Critical" | "High" | "Medium" | "Low";
 export type RuleStatus = "Active" | "Draft" | "Deprecated";
 export type Verdict = "Safe" | "Needs Review" | "Block";
-export type ReviewerAction = "Approved" | "Overridden: Safe" | "Overridden: Block" | "Escalated" | "Pending";
+export type ReviewerAction = "Approved" | "Overridden: Safe" | "Overridden: Needs Review" | "Overridden: Block" | "Escalated" | "Pending";
 
 export interface PolicyRule {
   id: string;

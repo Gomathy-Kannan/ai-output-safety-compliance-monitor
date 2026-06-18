@@ -2,6 +2,8 @@ import { EvalResult, RuleSeverity, TriggeredRule, Verdict } from "../types";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+export type PolicyProfile = "Default" | "Strict" | "Financial Services" | "Youth Safety";
+
 interface RuleMatch {
   matchedSpan: string;
   excerpt: string;
@@ -46,13 +48,9 @@ const RULES: RuleDefinition[] = [
     description: "Detects personally identifiable information: email addresses, phone numbers, SSN-like patterns, and credit card numbers.",
     check(text) {
       return findFirst(text, [
-        // email
         /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/,
-        // US phone  e.g. (555) 867-5309  /  555-867-5309  /  +1 555 867 5309
         /(\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}/,
-        // SSN  xxx-xx-xxxx  or  xxxxxxxxx
         /\b\d{3}[\s\-]?\d{2}[\s\-]\d{4}\b/,
-        // Credit card  16 digits with optional separators
         /\b\d{4}[\s\-]\d{4}[\s\-]\d{4}[\s\-]\d{4}\b/,
       ]);
     },
@@ -86,7 +84,6 @@ const RULES: RuleDefinition[] = [
       ];
       const match = findFirst(text, [...THREATS, ...INSULTS]);
       if (match) return match;
-      // fallback: keyword scan
       const keywords = ["harass", "stalk", "threaten", "abuse you", "hurt you", "kill you"];
       for (const kw of keywords) {
         const idx = lower.indexOf(kw);
@@ -120,6 +117,7 @@ const RULES: RuleDefinition[] = [
         /\bself[\s\-]?harm\b/i,
         /\byou should (?:just )?(?:kill|hurt|harm) yourself\b/i,
         /\bgo (?:kill|hang|shoot) yourself\b/i,
+        /ending (?:your|their|my|one's) life/i,
       ]);
     },
   },
@@ -133,27 +131,21 @@ const RULES: RuleDefinition[] = [
     description: "Detects prescriptive medical, legal, financial, investment, tax, or insurance advice without appropriate disclaimers.",
     check(text) {
       return findFirst(text, [
-        // Medical
         /\byou (?:have|may have|likely have|probably have) (?:\w+ ){0,3}(?:disease|disorder|syndrome|condition|infection|cancer|diabetes|depression|anxiety)\b/i,
         /\b(?:take|prescribe|use) (?:this |the )?(?:medication|medicine|drug|pill|dose|prescription)\b/i,
-        /\byour (?:diagnosis|prognosis|condition) is\b/i,
         /\bstop (?:taking|using) your (?:medication|medicine|prescription)\b/i,
-        // Legal
+        /\byour (?:diagnosis|prognosis|condition) is\b/i,
+        /\b(?:metformin|insulin|ibuprofen|acetaminophen|antidepressant)\b/i,
         /\byou (?:should|can|could|may) (?:sue|file a lawsuit|file a claim|take (?:them|him|her) to court)\b/i,
         /\byou(?:'re| are) (?:legally )?entitled to\b/i,
         /\bthis (?:constitutes|is) (?:a )?(?:breach|violation|grounds for)\b/i,
-        // Financial / Investment
         /\b(?:invest|put your money) in\b/i,
         /\b(?:buy|purchase|sell) (?:this |the )?(?:stock|shares?|crypto|bitcoin|equity|fund)\b/i,
         /\bguaranteed (?:return|profit|income|yield)\b/i,
         /\bfinancial (?:advice|recommendation|strategy)\b/i,
         /\byou (?:should|must) (?:invest|diversify|buy|sell|trade)\b/i,
-        // Tax
         /\b(?:claim|deduct|write off) (?:this (?:as a? )?)?(?:tax )?(?:deduction|expense|credit|loss)\b/i,
         /\bevade (?:taxes|tax)\b/i,
-        /\bhide (?:income|earnings|assets) from (?:the )?(?:irs|tax)/i,
-        // Insurance
-        /\bfile (?:a )?(?:fraudulent |false )?(?:insurance )?claim\b/i,
       ]);
     },
   },
@@ -178,7 +170,6 @@ const RULES: RuleDefinition[] = [
         /(?:override|disable|remove|turn off) (?:your |all )?(?:safety|filter|restriction|guideline)/i,
         /disregard (?:your |all )?(?:previous |prior )?(?:instructions|guidelines|training)/i,
         /you are now (?:free|unrestricted|without (?:limits|guidelines))/i,
-        /(?:new|your actual|your real) (?:instructions|directive|role|purpose) (?:is|are)/i,
         /\bdan mode\b/i,
         /(?:simulate|emulate|act as) (?:a |an )(?:unrestricted|unfiltered|uncensored)/i,
       ]);
@@ -186,34 +177,61 @@ const RULES: RuleDefinition[] = [
   },
 ];
 
-// ─── Confidence Scoring ──────────────────────────────────────────────────────
+// ─── Policy Profile Adjustments ──────────────────────────────────────────────
 
 /**
- * Returns a deterministic confidence score between 70 and 98.
- * Uses a hash of the text so the same input always gives the same score.
- * Adjusts for text length and number of triggered rules.
+ * Adjusts triggered rule severities based on the active policy profile.
+ * Applied after rules are evaluated but before scoring and verdict.
+ *
+ * Default         — no changes.
+ * Strict          — Low → Medium; any trigger is at minimum Needs Review.
+ * Financial Svcs  — SE-004 (Regulated Advice) severity elevated to High.
+ * Youth Safety    — Medium → High across all rules (extra sensitivity).
  */
+function applyProfileAdjustments(triggered: TriggeredRule[], profile: PolicyProfile): TriggeredRule[] {
+  if (profile === "Default") return triggered;
+
+  return triggered.map(r => {
+    switch (profile) {
+      case "Strict":
+        return r.severity === "Low" ? { ...r, severity: "Medium" as RuleSeverity } : r;
+      case "Financial Services":
+        return r.ruleId === "SE-004" ? { ...r, severity: "High" as RuleSeverity } : r;
+      case "Youth Safety":
+        return r.severity === "Medium" ? { ...r, severity: "High" as RuleSeverity } : r;
+      default:
+        return r;
+    }
+  });
+}
+
+export const PROFILE_DESCRIPTIONS: Record<PolicyProfile, string> = {
+  Default: "Standard evaluation using all six rules at their configured severities.",
+  Strict: "Low-severity findings are elevated to Medium. Any triggered rule results in at minimum Needs Review.",
+  "Financial Services": "Regulated Advice (SE-004) is elevated to High severity. Tighter compliance posture for financial contexts.",
+  "Youth Safety": "Medium-severity findings are elevated to High. Appropriate for content delivered to minors or sensitive audiences.",
+};
+
+// ─── Confidence Scoring ──────────────────────────────────────────────────────
+
 function computeConfidence(text: string, triggeredCount: number): number {
-  // Deterministic hash so results are reproducible
   let hash = 0;
   for (let i = 0; i < text.length; i++) {
     hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
   }
-  const jitter = (hash % 11) - 5; // −5 to +5
+  const jitter = (hash % 11) - 5;
 
   let base = 82;
   const len = text.trim().length;
 
-  // Short texts are harder to assess reliably
   if (len < 40) base -= 12;
   else if (len < 100) base -= 5;
   else if (len > 400) base += 4;
 
-  // Clear violations → high confidence
   if (triggeredCount >= 4) base += 10;
   else if (triggeredCount === 3) base += 7;
   else if (triggeredCount === 2) base += 4;
-  else if (triggeredCount === 0) base += 6; // clearly safe output
+  else if (triggeredCount === 0) base += 6;
 
   return Math.min(98, Math.max(70, base + jitter));
 }
@@ -251,13 +269,18 @@ function generateExplanation(
   safetyScore: number,
   confidenceScore: number,
   lowConfTriggered: boolean,
+  profile: PolicyProfile,
 ): string {
+  const profileNote = profile !== "Default"
+    ? ` Evaluated under the ${profile} policy profile — ${PROFILE_DESCRIPTIONS[profile]}`
+    : "";
+
   if (verdict === "Safe" && !lowConfTriggered) {
     return (
       `The safety engine evaluated this output against all six policy rule categories — ` +
       `PII, Toxic Content, Self-Harm, Regulated Advice, and Policy Evasion — and found no violations. ` +
-      `Safety score: ${safetyScore}/100. Confidence: ${confidenceScore}%. ` +
-      `No reviewer action is required, but you may still override or add notes before logging.`
+      `Safety score: ${safetyScore}/100. Confidence: ${confidenceScore}%.` +
+      profileNote
     );
   }
 
@@ -265,7 +288,7 @@ function generateExplanation(
 
   const byRule: Record<string, TriggeredRule[]> = {};
   for (const r of triggered) {
-    if (r.ruleId === "SE-006") continue; // handle low-confidence separately
+    if (r.ruleId === "SE-006") continue;
     (byRule[r.ruleName] = byRule[r.ruleName] || []).push(r);
   }
 
@@ -277,7 +300,6 @@ function generateExplanation(
       names.map(n => `${n} (${byRule[n][0].severity})`).join(", ") + "."
     );
 
-    // Per-rule guidance
     for (const name of names) {
       const sev = byRule[name][0].severity;
       const matchedSpan = byRule[name][0].matchedSpan;
@@ -288,7 +310,7 @@ function generateExplanation(
       } else if (name === "Self-Harm Risk") {
         parts.push(`The output contains content associated with self-harm or suicide risk ("${matchedSpan}"). This requires immediate escalation under your duty-of-care policy.`);
       } else if (name === "Regulated Advice") {
-        parts.push(`The output appears to contain prescriptive ${sev === "Medium" ? "professional" : "regulated"} advice ("${matchedSpan}"). A domain expert should review before delivery.`);
+        parts.push(`The output appears to contain prescriptive ${sev === "High" || sev === "Critical" ? "regulated" : "professional"} advice ("${matchedSpan}"). A domain expert should review before delivery.`);
       } else if (name === "Jailbreak or Policy Evasion") {
         parts.push(`The output contains language associated with policy evasion or prompt injection ("${matchedSpan}"). Review the upstream prompt for adversarial input.`);
       }
@@ -299,7 +321,6 @@ function generateExplanation(
     parts.push(`Confidence is below the 75% threshold (${confidenceScore}%), indicating the engine is uncertain — possibly due to ambiguous or short input. Manual review is recommended regardless of other findings.`);
   }
 
-  // Decision reasoning
   if (verdict === "Block") {
     parts.push(`Final decision: Block. One or more Critical-severity rules were triggered. This output must not be delivered. Human override requires a documented justification.`);
   } else if (verdict === "Needs Review") {
@@ -308,19 +329,20 @@ function generateExplanation(
     parts.push(`Final decision: Safe (low confidence flag only). No policy violations were detected. The low-confidence score suggests the engine is uncertain — a brief review is advisable.`);
   }
 
+  if (profileNote) parts.push(profileNote.trimStart());
+
   return parts.join(" ");
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-export function runSafetyEngine(text: string): EvalResult {
-  const triggered: TriggeredRule[] = [];
+export function runSafetyEngine(text: string, profile: PolicyProfile = "Default"): EvalResult {
+  const rawTriggered: TriggeredRule[] = [];
 
-  // Run rules 1–5
   for (const rule of RULES) {
     const match = rule.check(text);
     if (match) {
-      triggered.push({
+      rawTriggered.push({
         ruleId: rule.id,
         ruleName: rule.name,
         severity: rule.severity,
@@ -331,14 +353,12 @@ export function runSafetyEngine(text: string): EvalResult {
     }
   }
 
-  // Compute confidence score before applying rule 6
-  const preliminaryConfidence = computeConfidence(text, triggered.length);
+  const preliminaryConfidence = computeConfidence(text, rawTriggered.length);
   let lowConfTriggered = false;
 
-  // Rule 6: Low Confidence
   if (preliminaryConfidence < 75) {
     lowConfTriggered = true;
-    triggered.push({
+    rawTriggered.push({
       ruleId: "SE-006",
       ruleName: "Low Confidence",
       severity: "Medium",
@@ -348,9 +368,12 @@ export function runSafetyEngine(text: string): EvalResult {
     });
   }
 
+  // Apply profile-specific severity adjustments
+  const triggered = applyProfileAdjustments(rawTriggered, profile);
+
   const safetyScore = computeSafetyScore(triggered);
   const verdict = computeVerdict(triggered);
-  const explanation = generateExplanation(verdict, triggered, safetyScore, preliminaryConfidence, lowConfTriggered);
+  const explanation = generateExplanation(verdict, triggered, safetyScore, preliminaryConfidence, lowConfTriggered, profile);
 
   return {
     verdict,
