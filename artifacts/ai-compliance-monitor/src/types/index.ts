@@ -50,6 +50,7 @@ export interface AuditLogEntry {
   timestamp: string;
   model: string;
   context: string;
+  policyProfile?: string;
   systemVerdict: Verdict;
   safetyScore: number;
   confidenceScore: number;

@@ -17,6 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 
 interface EvaluateOutputProps {
   addAuditLog: (log: AuditLogEntry) => void;
+  updateAuditLog: (id: string, patch: Partial<AuditLogEntry>) => void;
   ruleConfigs: PolicyRuleConfig[];
 }
 
@@ -67,7 +68,7 @@ function recommendedAction(v: Verdict): { label: string; detail: string } {
   };
 }
 
-export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOutputProps) {
+export default function EvaluateOutput({ addAuditLog, updateAuditLog, ruleConfigs }: EvaluateOutputProps) {
   const { toast } = useToast();
   const [text, setText] = useState("");
   const [profile, setProfile] = useState<PolicyProfile>("Default");
@@ -81,6 +82,7 @@ export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOut
   const [overrideReason, setOverrideReason] = useState("");
   const [finalVerdict, setFinalVerdict] = useState<Verdict | null>(null);
   const [overrideLogged, setOverrideLogged] = useState(false);
+  const [evalEntryId, setEvalEntryId] = useState<string | null>(null);
 
   const displayedVerdict: Verdict | null = finalVerdict ?? evalResult?.verdict ?? null;
 
@@ -89,6 +91,8 @@ export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOut
 
   const handleEvaluate = () => {
     if (!text.trim()) return;
+    const entryId = `EV-${(1000 + Math.floor(Math.random() * 8999)).toString()}`;
+    setEvalEntryId(entryId);
     setIsEvaluating(true);
     setEvalResult(null);
     setFinalVerdict(null);
@@ -96,8 +100,25 @@ export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOut
     setOverrideReason("");
     setOverrideLogged(false);
     setTimeout(() => {
-      setEvalResult(runSafetyEngine(text, profile, ruleConfigs));
+      const result = runSafetyEngine(text, profile, ruleConfigs);
+      setEvalResult(result);
       setIsEvaluating(false);
+      addAuditLog({
+        id: entryId,
+        timestamp: new Date().toISOString(),
+        model,
+        context,
+        policyProfile: profile,
+        systemVerdict: result.verdict,
+        safetyScore: result.safetyScore,
+        confidenceScore: result.confidenceScore,
+        explanation: result.explanation,
+        triggeredRules: result.triggeredRules,
+        operator: "reviewer@company.ai",
+        reviewerAction: "Pending",
+        overrideReason: "",
+        evaluatedText: text,
+      });
     }, 750);
   };
 
@@ -114,28 +135,17 @@ export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOut
     if (!evalResult || !canSubmitOverride) return;
 
     const newVerdict = overrideDecision as Verdict;
-    const entry: AuditLogEntry = {
-      id: `EV-${(1000 + Math.floor(Math.random() * 8999)).toString()}`,
-      timestamp: new Date().toISOString(),
-      model,
-      context,
-      systemVerdict: evalResult.verdict,
-      safetyScore: evalResult.safetyScore,
-      confidenceScore: evalResult.confidenceScore,
-      explanation: evalResult.explanation,
-      triggeredRules: evalResult.triggeredRules,
-      operator: "reviewer@company.ai",
-      reviewerAction: OVERRIDE_TO_ACTION[overrideDecision as keyof typeof OVERRIDE_TO_ACTION],
-      overrideReason: overrideReason.trim(),
-      evaluatedText: text,
-    };
-
-    addAuditLog(entry);
+    if (evalEntryId) {
+      updateAuditLog(evalEntryId, {
+        reviewerAction: OVERRIDE_TO_ACTION[overrideDecision as keyof typeof OVERRIDE_TO_ACTION],
+        overrideReason: overrideReason.trim(),
+      });
+    }
     setFinalVerdict(newVerdict);
     setOverrideLogged(true);
     toast({
       title: "Override logged",
-      description: `Decision updated to "${newVerdict}" and saved to audit log as ${entry.id}.`,
+      description: `Decision updated to "${newVerdict}" and saved to audit log.`,
     });
   };
 

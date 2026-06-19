@@ -12,8 +12,14 @@ import { AuditLogEntry, PolicyRuleConfig } from "./types";
 
 function App() {
   const [ruleConfigs, setRuleConfigs] = useLocalStorage<PolicyRuleConfig[]>("ai-comp-rules-v5", DEFAULT_RULE_CONFIGS);
-  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v3", SAMPLE_AUDIT_LOGS);
+  const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v4", SAMPLE_AUDIT_LOGS);
   const [activeTab, setActiveTab] = useLocalStorage<string>("ai-comp-tab-v3", "evaluate");
+
+  const addAuditLog = (log: AuditLogEntry) =>
+    setAuditLogs(prev => [log, ...prev]);
+
+  const updateAuditLog = (id: string, patch: Partial<AuditLogEntry>) =>
+    setAuditLogs(prev => prev.map(l => l.id === id ? { ...l, ...patch } : l));
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
@@ -65,7 +71,8 @@ function App() {
           <div className="min-h-[calc(100vh-160px)]">
             <TabsContent value="evaluate" className="m-0 border-none outline-none">
               <EvaluateOutput
-                addAuditLog={(log) => setAuditLogs([log, ...auditLogs])}
+                addAuditLog={addAuditLog}
+                updateAuditLog={updateAuditLog}
                 ruleConfigs={ruleConfigs}
               />
             </TabsContent>
