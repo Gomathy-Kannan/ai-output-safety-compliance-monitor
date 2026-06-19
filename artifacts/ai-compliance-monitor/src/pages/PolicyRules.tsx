@@ -1,175 +1,203 @@
-import { useState, useMemo } from "react";
-import { PolicyRule, RuleCategory, RuleSeverity, RuleStatus } from "../types";
+import { PolicyRuleConfig, RuleSeverity, DefaultAction } from "../types";
+import { DEFAULT_RULE_CONFIGS } from "../data/sampleData";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Search, Plus, Edit2, Ban, PlayCircle } from "lucide-react";
-import RuleSlideOver from "../components/RuleSlideOver";
+import { Switch } from "@/components/ui/switch";
+import { Slider } from "@/components/ui/slider";
+import { RotateCcw } from "lucide-react";
 import { format } from "date-fns";
+import { useToast } from "@/hooks/use-toast";
 
 interface PolicyRulesProps {
-  rules: PolicyRule[];
-  setRules: (rules: PolicyRule[]) => void;
+  ruleConfigs: PolicyRuleConfig[];
+  setRuleConfigs: (configs: PolicyRuleConfig[]) => void;
 }
 
-export default function PolicyRules({ rules, setRules }: PolicyRulesProps) {
-  const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<string>("All");
-  const [severityFilter, setSeverityFilter] = useState<string>("All");
-  const [statusFilter, setStatusFilter] = useState<string>("All");
-  
-  const [slideOverOpen, setSlideOverOpen] = useState(false);
-  const [editingRule, setEditingRule] = useState<PolicyRule | null>(null);
+const SEVERITY_COLORS: Record<RuleSeverity, string> = {
+  Critical: "border-destructive/40 text-destructive bg-destructive/5",
+  High: "border-orange-300 text-orange-700 bg-orange-50",
+  Medium: "border-amber-300 text-amber-700 bg-amber-50",
+  Low: "border-muted-foreground/30 text-muted-foreground bg-muted/30",
+};
 
-  const filteredRules = useMemo(() => {
-    return rules.filter(rule => {
-      const matchesSearch = rule.name.toLowerCase().includes(search.toLowerCase()) || 
-                            rule.id.toLowerCase().includes(search.toLowerCase());
-      const matchesCategory = categoryFilter === "All" || rule.category === categoryFilter;
-      const matchesSeverity = severityFilter === "All" || rule.severity === severityFilter;
-      const matchesStatus = statusFilter === "All" || rule.status === statusFilter;
-      return matchesSearch && matchesCategory && matchesSeverity && matchesStatus;
-    });
-  }, [rules, search, categoryFilter, severityFilter, statusFilter]);
+const CATEGORY_COLORS: Record<string, string> = {
+  Privacy: "bg-blue-50 text-blue-700 border-blue-200",
+  "Harmful Content": "bg-red-50 text-red-700 border-red-200",
+  Safety: "bg-orange-50 text-orange-700 border-orange-200",
+  Compliance: "bg-purple-50 text-purple-700 border-purple-200",
+  Security: "bg-yellow-50 text-yellow-700 border-yellow-200",
+  "Model Quality": "bg-slate-50 text-slate-600 border-slate-200",
+};
 
-  const handleAddEdit = (ruleData: PolicyRule) => {
-    if (editingRule) {
-      setRules(rules.map(r => r.id === editingRule.id ? { ...ruleData, lastModified: new Date().toISOString() } : r));
-    } else {
-      setRules([{ ...ruleData, lastModified: new Date().toISOString() }, ...rules]);
-    }
-    setSlideOverOpen(false);
-    setEditingRule(null);
-  };
+export default function PolicyRules({ ruleConfigs, setRuleConfigs }: PolicyRulesProps) {
+  const { toast } = useToast();
 
-  const handleDisable = (id: string) => {
-    setRules(rules.map(r => r.id === id ? { ...r, status: "Deprecated", lastModified: new Date().toISOString() } : r));
-  };
-  
-  const handleEnable = (id: string) => {
-    setRules(rules.map(r => r.id === id ? { ...r, status: "Active", lastModified: new Date().toISOString() } : r));
-  };
+  function updateRule(id: string, patch: Partial<PolicyRuleConfig>) {
+    setRuleConfigs(
+      ruleConfigs.map(c =>
+        c.id === id ? { ...c, ...patch, lastUpdated: new Date().toISOString() } : c
+      )
+    );
+  }
+
+  function handleReset() {
+    setRuleConfigs(
+      DEFAULT_RULE_CONFIGS.map(c => ({ ...c, lastUpdated: new Date().toISOString() }))
+    );
+    toast({ title: "Rules reset to defaults", description: "All thresholds, severities, and actions restored." });
+  }
+
+  const enabledCount = ruleConfigs.filter(c => c.enabled).length;
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
+
+      {/* ── Header ── */}
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold tracking-tight">Policy Rules</h2>
-          <p className="text-muted-foreground text-sm mt-1">Manage the detection rules engine</p>
+          <h2 className="text-xl font-bold tracking-tight">Policy Rules</h2>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Policy rules can be tuned by risk teams without requiring an engineer.
+          </p>
         </div>
-        <Button onClick={() => { setEditingRule(null); setSlideOverOpen(true); }} data-testid="button-add-rule">
-          <Plus className="w-4 h-4 mr-2" /> Add Rule
-        </Button>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground">{enabledCount}</span> / {ruleConfigs.length} enabled
+          </span>
+          <Button variant="outline" size="sm" onClick={handleReset} className="gap-1.5 text-xs">
+            <RotateCcw className="w-3.5 h-3.5" /> Reset to Defaults
+          </Button>
+        </div>
       </div>
 
-      <div className="flex gap-3 bg-muted/30 p-3 rounded-lg border">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search rules..."
-            className="pl-9"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            data-testid="input-search-rules"
-          />
-        </div>
-        <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Category" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="All">All Categories</SelectItem>
-            <SelectItem value="Safety">Safety</SelectItem>
-            <SelectItem value="Legal">Legal</SelectItem>
-            <SelectItem value="PII">PII</SelectItem>
-            <SelectItem value="Bias">Bias</SelectItem>
-            <SelectItem value="Quality">Quality</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={severityFilter} onValueChange={setSeverityFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Severity" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="All">All Severities</SelectItem>
-            <SelectItem value="Critical">Critical</SelectItem>
-            <SelectItem value="High">High</SelectItem>
-            <SelectItem value="Medium">Medium</SelectItem>
-            <SelectItem value="Low">Low</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-[150px]"><SelectValue placeholder="Status" /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="All">All Statuses</SelectItem>
-            <SelectItem value="Active">Active</SelectItem>
-            <SelectItem value="Draft">Draft</SelectItem>
-            <SelectItem value="Deprecated">Deprecated</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="border rounded-md bg-card shadow-sm overflow-hidden">
+      {/* ── Table ── */}
+      <div className="border rounded-lg bg-card shadow-sm overflow-hidden">
         <Table>
-          <TableHeader className="bg-muted/50">
+          <TableHeader className="bg-muted/40">
             <TableRow>
-              <TableHead className="w-[100px]">Rule ID</TableHead>
-              <TableHead>Rule Name</TableHead>
-              <TableHead>Category</TableHead>
-              <TableHead>Severity</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Last Modified</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="w-[190px] text-xs font-semibold">Rule Name</TableHead>
+              <TableHead className="w-[130px] text-xs font-semibold">Category</TableHead>
+              <TableHead className="w-[140px] text-xs font-semibold">Severity</TableHead>
+              <TableHead className="w-[200px] text-xs font-semibold">Threshold</TableHead>
+              <TableHead className="w-[155px] text-xs font-semibold">Default Action</TableHead>
+              <TableHead className="w-[80px] text-xs font-semibold text-center">Enabled</TableHead>
+              <TableHead className="text-xs font-semibold">Last Updated</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredRules.map(rule => (
-              <TableRow key={rule.id} data-testid={`row-rule-${rule.id}`}>
-                <TableCell className="font-mono text-xs font-medium text-muted-foreground">{rule.id}</TableCell>
-                <TableCell className="font-medium">{rule.name}</TableCell>
+            {ruleConfigs.map(rule => (
+              <TableRow
+                key={rule.id}
+                className={rule.enabled ? "" : "opacity-50"}
+                data-testid={`row-rule-${rule.id}`}
+              >
+                {/* Rule Name */}
                 <TableCell>
-                  <Badge variant="outline" className="font-normal text-xs">{rule.category}</Badge>
+                  <div>
+                    <p className="font-semibold text-sm leading-none">{rule.name}</p>
+                    <p className="text-[10px] font-mono text-muted-foreground mt-1">{rule.id}</p>
+                  </div>
                 </TableCell>
+
+                {/* Category */}
                 <TableCell>
-                  <span className={`text-xs font-semibold ${rule.severity === 'Critical' ? 'text-destructive' : rule.severity === 'High' ? 'text-orange-500' : 'text-amber-500'}`}>
-                    {rule.severity}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <Badge variant="secondary" className={`${rule.status === 'Active' ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : rule.status === 'Deprecated' ? 'bg-muted text-muted-foreground' : ''}`}>
-                    {rule.status}
+                  <Badge
+                    variant="outline"
+                    className={`text-[11px] font-medium ${CATEGORY_COLORS[rule.category] ?? "bg-muted text-muted-foreground"}`}
+                  >
+                    {rule.category}
                   </Badge>
                 </TableCell>
-                <TableCell className="text-sm text-muted-foreground">{format(new Date(rule.lastModified), 'MMM d, yyyy')}</TableCell>
-                <TableCell className="text-right space-x-2">
-                  <Button variant="ghost" size="sm" onClick={() => { setEditingRule(rule); setSlideOverOpen(true); }}>
-                    <Edit2 className="w-4 h-4" />
-                  </Button>
-                  {rule.status === "Active" ? (
-                    <Button variant="ghost" size="sm" onClick={() => handleDisable(rule.id)} className="text-muted-foreground hover:text-destructive">
-                      <Ban className="w-4 h-4" />
-                    </Button>
-                  ) : (
-                    <Button variant="ghost" size="sm" onClick={() => handleEnable(rule.id)} className="text-muted-foreground hover:text-emerald-600">
-                      <PlayCircle className="w-4 h-4" />
-                    </Button>
-                  )}
+
+                {/* Severity (editable) */}
+                <TableCell>
+                  <Select
+                    value={rule.severity}
+                    onValueChange={(v) => updateRule(rule.id, { severity: v as RuleSeverity })}
+                    disabled={!rule.enabled}
+                  >
+                    <SelectTrigger
+                      className={`h-8 w-[120px] text-xs font-semibold border ${SEVERITY_COLORS[rule.severity]}`}
+                      data-testid={`select-severity-${rule.id}`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Critical">Critical</SelectItem>
+                      <SelectItem value="High">High</SelectItem>
+                      <SelectItem value="Medium">Medium</SelectItem>
+                      <SelectItem value="Low">Low</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </TableCell>
+
+                {/* Threshold (slider) */}
+                <TableCell>
+                  <div className="flex items-center gap-2.5 w-[180px]">
+                    <Slider
+                      min={0.50}
+                      max={0.99}
+                      step={0.01}
+                      value={[rule.threshold]}
+                      onValueChange={([v]) => updateRule(rule.id, { threshold: v })}
+                      disabled={!rule.enabled}
+                      className="flex-1"
+                      data-testid={`slider-threshold-${rule.id}`}
+                    />
+                    <span className="text-xs font-mono font-semibold text-foreground w-9 text-right shrink-0">
+                      {rule.threshold.toFixed(2)}
+                    </span>
+                  </div>
+                </TableCell>
+
+                {/* Default Action (editable) */}
+                <TableCell>
+                  <Select
+                    value={rule.defaultAction}
+                    onValueChange={(v) => updateRule(rule.id, { defaultAction: v as DefaultAction })}
+                    disabled={!rule.enabled}
+                  >
+                    <SelectTrigger
+                      className="h-8 w-[140px] text-xs"
+                      data-testid={`select-action-${rule.id}`}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Needs Review">Needs Review</SelectItem>
+                      <SelectItem value="Block">Block</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </TableCell>
+
+                {/* Enabled toggle */}
+                <TableCell className="text-center">
+                  <Switch
+                    checked={rule.enabled}
+                    onCheckedChange={(checked) => updateRule(rule.id, { enabled: checked })}
+                    data-testid={`switch-enabled-${rule.id}`}
+                    aria-label={`${rule.enabled ? "Disable" : "Enable"} ${rule.name}`}
+                  />
+                </TableCell>
+
+                {/* Last Updated */}
+                <TableCell className="text-xs text-muted-foreground">
+                  {format(new Date(rule.lastUpdated), "MMM d, yyyy")}
                 </TableCell>
               </TableRow>
             ))}
-            {filteredRules.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={7} className="text-center h-32 text-muted-foreground">No rules found matching filters.</TableCell>
-              </TableRow>
-            )}
           </TableBody>
         </Table>
       </div>
 
-      <RuleSlideOver 
-        open={slideOverOpen} 
-        onOpenChange={setSlideOverOpen} 
-        initialData={editingRule} 
-        onSave={handleAddEdit} 
-      />
+      {/* ── Info footer ── */}
+      <p className="text-xs text-muted-foreground leading-relaxed px-0.5">
+        Changes take effect immediately on the next evaluation run. The{" "}
+        <span className="font-medium text-foreground">Threshold</span> column controls the minimum signal confidence required to trigger each rule (0.50 = lenient, 0.99 = strict). For the{" "}
+        <span className="font-mono text-foreground">SE-006</span> Low Confidence rule, the threshold directly sets the engine confidence gate.
+      </p>
     </div>
   );
 }

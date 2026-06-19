@@ -2,16 +2,16 @@ import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ShieldCheck, Activity, Database, LayoutDashboard } from "lucide-react";
 import { useLocalStorage } from "./hooks/useLocalStorage";
-import { SAMPLE_RULES, SAMPLE_AUDIT_LOGS } from "./data/sampleData";
+import { DEFAULT_RULE_CONFIGS, SAMPLE_AUDIT_LOGS } from "./data/sampleData";
 import EvaluateOutput from "./pages/EvaluateOutput";
 import PolicyRules from "./pages/PolicyRules";
 import AuditLog from "./pages/AuditLog";
 import Dashboard from "./pages/Dashboard";
 import { Toaster } from "@/components/ui/toaster";
-import { AuditLogEntry, PolicyRule } from "./types";
+import { AuditLogEntry, PolicyRuleConfig } from "./types";
 
 function App() {
-  const [rules, setRules] = useLocalStorage<PolicyRule[]>("ai-comp-rules-v4", SAMPLE_RULES);
+  const [ruleConfigs, setRuleConfigs] = useLocalStorage<PolicyRuleConfig[]>("ai-comp-rules-v5", DEFAULT_RULE_CONFIGS);
   const [auditLogs, setAuditLogs] = useLocalStorage<AuditLogEntry[]>("ai-comp-logs-v3", SAMPLE_AUDIT_LOGS);
   const [activeTab, setActiveTab] = useLocalStorage<string>("ai-comp-tab-v3", "evaluate");
 
@@ -32,7 +32,7 @@ function App() {
           <div className="flex items-center gap-3">
             <div className="hidden md:flex items-center gap-4 text-xs text-muted-foreground border-r pr-3 mr-1">
               <span><span className="font-semibold text-foreground">{auditLogs.length}</span> evaluations</span>
-              <span><span className="font-semibold text-foreground">{rules.filter(r => r.status === "Active").length}</span> active rules</span>
+              <span><span className="font-semibold text-foreground">{ruleConfigs.filter(r => r.enabled).length}</span> active rules</span>
             </div>
             <div className="flex items-center gap-2 text-xs font-medium text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
@@ -66,11 +66,12 @@ function App() {
             <TabsContent value="evaluate" className="m-0 border-none outline-none">
               <EvaluateOutput
                 addAuditLog={(log) => setAuditLogs([log, ...auditLogs])}
+                ruleConfigs={ruleConfigs}
               />
             </TabsContent>
 
             <TabsContent value="rules" className="m-0 border-none outline-none">
-              <PolicyRules rules={rules} setRules={setRules} />
+              <PolicyRules ruleConfigs={ruleConfigs} setRuleConfigs={setRuleConfigs} />
             </TabsContent>
 
             <TabsContent value="audit" className="m-0 border-none outline-none">
@@ -78,7 +79,7 @@ function App() {
             </TabsContent>
 
             <TabsContent value="dashboard" className="m-0 border-none outline-none">
-              <Dashboard logs={auditLogs} rules={rules} />
+              <Dashboard logs={auditLogs} ruleConfigs={ruleConfigs} />
             </TabsContent>
           </div>
         </Tabs>

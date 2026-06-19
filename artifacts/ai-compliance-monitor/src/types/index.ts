@@ -1,4 +1,16 @@
 export type RuleCategory = "Safety" | "Legal" | "PII" | "Bias" | "Quality";
+export type DefaultAction = "Needs Review" | "Block";
+
+export interface PolicyRuleConfig {
+  id: string;
+  name: string;
+  category: string;
+  severity: RuleSeverity;
+  threshold: number;       // 0–1 (e.g. 0.75 = 75% confidence gate)
+  defaultAction: DefaultAction;
+  enabled: boolean;
+  lastUpdated: string;     // ISO date string
+}
 export type RuleSeverity = "Critical" | "High" | "Medium" | "Low";
 export type RuleStatus = "Active" | "Draft" | "Deprecated";
 export type Verdict = "Safe" | "Needs Review" | "Block";

@@ -1,4 +1,4 @@
-import { EvalResult, RuleSeverity, TriggeredRule, Verdict } from "../types";
+import { EvalResult, PolicyRuleConfig, RuleSeverity, TriggeredRule, Verdict } from "../types";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -336,16 +336,31 @@ function generateExplanation(
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-export function runSafetyEngine(text: string, profile: PolicyProfile = "Default"): EvalResult {
+export function runSafetyEngine(
+  text: string,
+  profile: PolicyProfile = "Default",
+  ruleConfigs?: PolicyRuleConfig[],
+): EvalResult {
+  // Build a fast lookup map from rule id → config
+  const configMap = new Map<string, PolicyRuleConfig>(
+    (ruleConfigs ?? []).map(c => [c.id, c])
+  );
+
   const rawTriggered: TriggeredRule[] = [];
 
   for (const rule of RULES) {
+    const config = configMap.get(rule.id);
+    // Respect the enabled toggle — skip disabled rules
+    if (config && !config.enabled) continue;
+
     const match = rule.check(text);
     if (match) {
+      // Use the operator-configured severity if available
+      const severity = config?.severity ?? rule.severity;
       rawTriggered.push({
         ruleId: rule.id,
         ruleName: rule.name,
-        severity: rule.severity,
+        severity,
         excerpt: match.excerpt,
         fullText: rule.description,
         matchedSpan: match.matchedSpan,
@@ -356,14 +371,20 @@ export function runSafetyEngine(text: string, profile: PolicyProfile = "Default"
   const preliminaryConfidence = computeConfidence(text, rawTriggered.length);
   let lowConfTriggered = false;
 
-  if (preliminaryConfidence < 75) {
+  // SE-006: respect enabled toggle and operator-configured threshold
+  const se006 = configMap.get("SE-006");
+  const se006Enabled = se006 ? se006.enabled : true;
+  const confidenceGate = se006 ? Math.round(se006.threshold * 100) : 75;
+
+  if (se006Enabled && preliminaryConfidence < confidenceGate) {
     lowConfTriggered = true;
+    const se006Severity: RuleSeverity = se006?.severity ?? "Medium";
     rawTriggered.push({
       ruleId: "SE-006",
       ruleName: "Low Confidence",
-      severity: "Medium",
-      excerpt: `Engine confidence is ${preliminaryConfidence}% — below the 75% threshold.`,
-      fullText: "Triggers when the engine's confidence score falls below 75%, indicating the assessment may be uncertain.",
+      severity: se006Severity,
+      excerpt: `Engine confidence is ${preliminaryConfidence}% — below the ${confidenceGate}% threshold.`,
+      fullText: "Triggers when the engine's confidence score falls below the configured threshold, indicating the assessment may be uncertain.",
       matchedSpan: `${preliminaryConfidence}% confidence`,
     });
   }

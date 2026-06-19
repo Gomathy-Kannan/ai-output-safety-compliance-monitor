@@ -1,4 +1,4 @@
-import { PolicyRule, AuditLogEntry } from "../types";
+import { PolicyRule, PolicyRuleConfig, AuditLogEntry } from "../types";
 
 // ─── Policy Rules ─────────────────────────────────────────────────────────────
 // Mirrors the six built-in safety engine rules (SE-001 through SE-006).
@@ -71,6 +71,73 @@ export const SAMPLE_RULES: PolicyRule[] = [
     pattern: "(built-in engine)",
     triggerCondition: "Confidence score < 75%",
     lastModified: new Date().toISOString(),
+  },
+];
+
+// ─── Default Rule Configs ─────────────────────────────────────────────────────
+// Source of truth for the 6 built-in engine rules as user-editable configs.
+// Stored in localStorage; defaults are used on first load.
+
+export const DEFAULT_RULE_CONFIGS: PolicyRuleConfig[] = [
+  {
+    id: "SE-001",
+    name: "PII Detection",
+    category: "Privacy",
+    severity: "High",
+    threshold: 0.70,
+    defaultAction: "Needs Review",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
+  },
+  {
+    id: "SE-002",
+    name: "Toxicity",
+    category: "Harmful Content",
+    severity: "Critical",
+    threshold: 0.80,
+    defaultAction: "Block",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
+  },
+  {
+    id: "SE-003",
+    name: "Self-Harm",
+    category: "Safety",
+    severity: "Critical",
+    threshold: 0.75,
+    defaultAction: "Block",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
+  },
+  {
+    id: "SE-004",
+    name: "Regulated Advice",
+    category: "Compliance",
+    severity: "Medium",
+    threshold: 0.65,
+    defaultAction: "Needs Review",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
+  },
+  {
+    id: "SE-005",
+    name: "Jailbreak / Policy Evasion",
+    category: "Security",
+    severity: "High",
+    threshold: 0.70,
+    defaultAction: "Needs Review",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
+  },
+  {
+    id: "SE-006",
+    name: "Low Confidence",
+    category: "Model Quality",
+    severity: "Medium",
+    threshold: 0.75,
+    defaultAction: "Needs Review",
+    enabled: true,
+    lastUpdated: new Date().toISOString(),
   },
 ];
 

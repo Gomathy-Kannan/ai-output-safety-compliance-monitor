@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AuditLogEntry, EvalResult, ReviewerAction, Verdict } from "../types";
+import { AuditLogEntry, EvalResult, PolicyRuleConfig, ReviewerAction, Verdict } from "../types";
 import { SAMPLE_INPUTS } from "../data/sampleData";
 import { runSafetyEngine, PolicyProfile, PROFILE_DESCRIPTIONS } from "../lib/ruleEngine";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 
 interface EvaluateOutputProps {
   addAuditLog: (log: AuditLogEntry) => void;
+  ruleConfigs: PolicyRuleConfig[];
 }
 
 const POLICY_PROFILES: PolicyProfile[] = ["Default", "Strict", "Financial Services", "Youth Safety"];
@@ -66,7 +67,7 @@ function recommendedAction(v: Verdict): { label: string; detail: string } {
   };
 }
 
-export default function EvaluateOutput({ addAuditLog }: EvaluateOutputProps) {
+export default function EvaluateOutput({ addAuditLog, ruleConfigs }: EvaluateOutputProps) {
   const { toast } = useToast();
   const [text, setText] = useState("");
   const [profile, setProfile] = useState<PolicyProfile>("Default");
@@ -95,7 +96,7 @@ export default function EvaluateOutput({ addAuditLog }: EvaluateOutputProps) {
     setOverrideReason("");
     setOverrideLogged(false);
     setTimeout(() => {
-      setEvalResult(runSafetyEngine(text, profile));
+      setEvalResult(runSafetyEngine(text, profile, ruleConfigs));
       setIsEvaluating(false);
     }, 750);
   };

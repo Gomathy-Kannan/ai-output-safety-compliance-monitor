@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AuditLogEntry, PolicyRule } from "../types";
+import { AuditLogEntry, PolicyRuleConfig } from "../types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell, Legend } from "recharts";
@@ -8,10 +8,10 @@ import { Activity, ShieldCheck, AlertTriangle, Ban, Gauge, Users } from "lucide-
 
 interface DashboardProps {
   logs: AuditLogEntry[];
-  rules: PolicyRule[];
+  ruleConfigs: PolicyRuleConfig[];
 }
 
-export default function Dashboard({ logs, rules }: DashboardProps) {
+export default function Dashboard({ logs, ruleConfigs }: DashboardProps) {
 
   const metrics = useMemo(() => {
     const total = logs.length;
@@ -93,14 +93,14 @@ export default function Dashboard({ logs, rules }: DashboardProps) {
   const recentLogs = useMemo(() => [...logs].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()).slice(0, 5), [logs]);
 
   const categoryStats = useMemo(() => {
-    const cats = ["Safety", "Legal", "PII", "Bias", "Quality"] as const;
+    const cats = ["Privacy", "Harmful Content", "Safety", "Compliance", "Security", "Model Quality"] as const;
     return cats.map(cat => {
-      const catRules = rules.filter(r => r.category === cat && r.status === "Active");
+      const catRules = ruleConfigs.filter(r => r.category === cat && r.enabled);
       const lastTriggered = logs.flatMap(l => l.triggeredRules)
         .filter(r => catRules.some(cr => cr.id === r.ruleId));
       return { category: cat, activeRules: catRules.length, triggered: lastTriggered.length };
     });
-  }, [logs, rules]);
+  }, [logs, ruleConfigs]);
 
   const tooltipStyle = { backgroundColor: "hsl(var(--card))", borderRadius: "8px", border: "1px solid hsl(var(--border))", fontSize: "12px" };
 
