@@ -1,6 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { AuditLogEntry, PolicyRuleConfig } from "../types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip as RechartsTooltip, ResponsiveContainer,
@@ -9,7 +10,8 @@ import {
 import {
   Activity, ShieldCheck, AlertTriangle, Ban,
   Gauge, GitBranch, Lightbulb, Scale,
-  TrendingDown, TrendingUp, Info,
+  TrendingDown, TrendingUp, Info, SlidersHorizontal,
+  CheckCircle2, XCircle, MinusCircle,
 } from "lucide-react";
 
 interface DashboardProps {
@@ -32,7 +34,54 @@ const tooltipStyle = {
   boxShadow: "0 2px 8px rgba(0,0,0,.08)",
 };
 
+// ── Simulator static data ───────────────────────────────────────────────────
+type StrictnessLevel = "Low" | "Medium" | "High";
+
+interface SimMetric {
+  name: string;
+  level: 1 | 2 | 3;
+  value: string;
+  direction: "good-low" | "good-high" | "neutral";
+}
+
+const SIMULATOR: Record<StrictnessLevel, { summary: string; color: string; metrics: SimMetric[] }> = {
+  Low: {
+    summary: "Maximizes throughput. Fewer reviewer interruptions, but higher exposure to missed risks. Best suited for low-stakes contexts where speed matters more than exhaustive coverage.",
+    color: "emerald",
+    metrics: [
+      { name: "Review Volume",       level: 1, value: "~8% of evals flagged",                direction: "neutral" },
+      { name: "Block Rate",          level: 1, value: "~12% of evals blocked",               direction: "neutral" },
+      { name: "False Positive Risk", level: 1, value: "Low — few benign outputs flagged",    direction: "good-low" },
+      { name: "Missed-Risk Risk",    level: 3, value: "High — more violations may pass",     direction: "good-low" },
+      { name: "Reviewer Workload",   level: 1, value: "Low — minimal queue pressure",        direction: "good-low" },
+    ],
+  },
+  Medium: {
+    summary: "Balanced safety and throughput. Recommended as a starting point for most deployments. Calibrate individual rules from here based on observed override patterns.",
+    color: "amber",
+    metrics: [
+      { name: "Review Volume",       level: 2, value: "~24% of evals flagged",               direction: "neutral" },
+      { name: "Block Rate",          level: 2, value: "~28% of evals blocked",               direction: "neutral" },
+      { name: "False Positive Risk", level: 2, value: "Moderate — some benign content flagged", direction: "good-low" },
+      { name: "Missed-Risk Risk",    level: 2, value: "Moderate — some violations may pass",    direction: "good-low" },
+      { name: "Reviewer Workload",   level: 2, value: "Moderate — manageable queue depth",      direction: "good-low" },
+    ],
+  },
+  High: {
+    summary: "Maximum safety coverage. Recommended for regulated industries, youth-facing products, or high-liability contexts. Expect significantly higher reviewer workload and false positive rates.",
+    color: "red",
+    metrics: [
+      { name: "Review Volume",       level: 3, value: "~48% of evals flagged",               direction: "neutral" },
+      { name: "Block Rate",          level: 3, value: "~42% of evals blocked",               direction: "neutral" },
+      { name: "False Positive Risk", level: 3, value: "High — many benign outputs flagged",  direction: "good-low" },
+      { name: "Missed-Risk Risk",    level: 1, value: "Low — very few violations pass",      direction: "good-low" },
+      { name: "Reviewer Workload",   level: 3, value: "High — significant queue pressure",   direction: "good-low" },
+    ],
+  },
+};
+
 export default function Dashboard({ logs }: DashboardProps) {
+  const [strictness, setStrictness] = useState<StrictnessLevel>("Medium");
 
   // ── KPI metrics ────────────────────────────────────────────────────────────
   const metrics = useMemo(() => {
@@ -461,6 +510,170 @@ export default function Dashboard({ logs }: DashboardProps) {
         </Card>
 
       </div>
+
+      {/* ── Policy Tuning Simulator ── */}
+      <Card>
+        <CardHeader className="pb-2 pt-4 px-5">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal className="w-4 h-4 text-primary" />
+            <CardTitle className="text-sm font-semibold">Policy Tuning Simulator</CardTitle>
+          </div>
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            Explore the precision vs recall tradeoff at different sensitivity levels. Numbers are illustrative estimates — not live engine output.
+          </p>
+        </CardHeader>
+        <CardContent className="px-5 pb-5">
+
+          {/* Segmented control */}
+          <div className="flex gap-1 p-1 bg-muted/50 rounded-lg border w-fit mb-5">
+            {(["Low", "Medium", "High"] as StrictnessLevel[]).map(level => {
+              const active = strictness === level;
+              const activeClass =
+                level === "Low"    ? "bg-emerald-500 text-white shadow-sm" :
+                level === "Medium" ? "bg-amber-500 text-white shadow-sm" :
+                                     "bg-destructive text-white shadow-sm";
+              return (
+                <Button
+                  key={level}
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setStrictness(level)}
+                  className={`h-8 px-5 text-xs font-semibold rounded-md transition-all ${active ? activeClass : "text-muted-foreground hover:text-foreground"}`}
+                >
+                  {level} Strictness
+                </Button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            {/* Left: summary + metric rows */}
+            <div className="space-y-4">
+              {/* Summary blurb */}
+              <p className="text-xs text-muted-foreground leading-relaxed border-l-2 border-muted-foreground/20 pl-3">
+                {SIMULATOR[strictness].summary}
+              </p>
+
+              {/* Metric rows */}
+              <div className="space-y-3">
+                {SIMULATOR[strictness].metrics.map((m) => {
+                  // For "Missed-Risk Risk", HIGH level is bad even though direction is "good-low"
+                  // We want: for "good-low" direction: 1=green, 2=amber, 3=red
+                  // For "Review Volume" and "Block Rate" (neutral): always blue shades
+                  const bars = [1, 2, 3] as const;
+                  const barColor = (barIdx: 1 | 2 | 3) => {
+                    if (m.direction === "neutral") {
+                      return barIdx <= m.level ? "bg-primary/70" : "bg-muted";
+                    }
+                    // good-low: low level = green, high = red
+                    if (barIdx > m.level) return "bg-muted";
+                    if (m.level === 1) return "bg-emerald-500";
+                    if (m.level === 2) return "bg-amber-500";
+                    return "bg-destructive";
+                  };
+
+                  const StatusIcon =
+                    m.direction === "neutral" ? MinusCircle :
+                    m.level === 1 ? CheckCircle2 :
+                    m.level === 3 ? XCircle : MinusCircle;
+                  const statusColor =
+                    m.direction === "neutral" ? "text-muted-foreground" :
+                    m.level === 1 ? "text-emerald-500" :
+                    m.level === 3 ? "text-destructive" : "text-amber-500";
+
+                  return (
+                    <div key={m.name} className="flex items-center gap-3">
+                      <StatusIcon className={`w-3.5 h-3.5 shrink-0 ${statusColor}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="text-xs font-medium">{m.name}</span>
+                          <span className="text-[11px] text-muted-foreground truncate max-w-[200px] text-right">{m.value}</span>
+                        </div>
+                        <div className="flex gap-1">
+                          {bars.map(idx => (
+                            <div
+                              key={idx}
+                              className={`h-1.5 flex-1 rounded-full transition-colors duration-300 ${barColor(idx)}`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: precision/recall tradeoff visual */}
+            <div className="flex flex-col justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-3">
+                  Precision vs Recall Tradeoff
+                </p>
+                <div className="space-y-3">
+                  {[
+                    {
+                      label: "Precision",
+                      tooltip: "What % of flagged outputs are actually risky?",
+                      low: 85, medium: 72, high: 54,
+                      goodHigh: true,
+                    },
+                    {
+                      label: "Recall",
+                      tooltip: "What % of truly risky outputs are caught?",
+                      low: 38, medium: 71, high: 94,
+                      goodHigh: true,
+                    },
+                    {
+                      label: "False Positive Rate",
+                      tooltip: "What % of safe outputs are flagged incorrectly?",
+                      low: 6, medium: 18, high: 37,
+                      goodHigh: false,
+                    },
+                    {
+                      label: "Missed Risk Rate",
+                      tooltip: "What % of risky outputs pass through unflagged?",
+                      low: 62, medium: 29, high: 6,
+                      goodHigh: false,
+                    },
+                  ].map(({ label, tooltip, low, medium, high, goodHigh }) => {
+                    const val = strictness === "Low" ? low : strictness === "Medium" ? medium : high;
+                    const isGood = goodHigh ? val >= 70 : val <= 15;
+                    const isBad  = goodHigh ? val < 45  : val > 30;
+                    const barColor = isGood ? "bg-emerald-500" : isBad ? "bg-destructive" : "bg-amber-500";
+                    const textColor = isGood ? "text-emerald-600" : isBad ? "text-destructive" : "text-amber-600";
+
+                    return (
+                      <div key={label}>
+                        <div className="flex items-center justify-between mb-1">
+                          <div>
+                            <span className="text-xs font-medium">{label}</span>
+                            <span className="text-[10px] text-muted-foreground ml-1.5 hidden sm:inline">{tooltip}</span>
+                          </div>
+                          <span className={`text-xs font-bold tabular-nums ${textColor}`}>{val}%</span>
+                        </div>
+                        <div className="h-2 bg-muted rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                            style={{ width: `${val}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Bottom note */}
+              <div className="text-[11px] text-muted-foreground bg-muted/30 border rounded-md px-3 py-2.5 leading-relaxed">
+                <span className="font-semibold text-foreground">Tip:</span> Use the Policy Rules tab to adjust individual rule thresholds and move these numbers incrementally — rather than changing global strictness wholesale.
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
     </div>
   );
 }
