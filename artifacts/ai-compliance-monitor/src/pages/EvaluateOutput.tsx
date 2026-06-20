@@ -31,25 +31,25 @@ const OVERRIDE_TO_ACTION: Record<"Safe" | "Needs Review" | "Block", ReviewerActi
 
 function verdictStyle(v: Verdict) {
   if (v === "Safe") return {
-    banner: "bg-emerald-50 border-emerald-200",
-    badge: "bg-emerald-500 text-white",
+    banner: "bg-emerald-50/70 border-emerald-200/80",
+    badge: "bg-emerald-600 text-white",
     border: "border-l-emerald-500",
     score: "text-emerald-700",
-    icon: <CheckCircle2 className="w-8 h-8 text-emerald-500" />,
+    icon: <CheckCircle2 className="w-6 h-6 text-emerald-600" />,
   };
   if (v === "Block") return {
-    banner: "bg-red-50 border-red-200",
+    banner: "bg-red-50/70 border-red-200/80",
     badge: "bg-destructive text-white",
     border: "border-l-destructive",
     score: "text-destructive",
-    icon: <XCircle className="w-8 h-8 text-destructive" />,
+    icon: <XCircle className="w-6 h-6 text-destructive" />,
   };
   return {
-    banner: "bg-amber-50 border-amber-200",
+    banner: "bg-amber-50/70 border-amber-200/80",
     badge: "bg-amber-500 text-white",
     border: "border-l-amber-500",
     score: "text-amber-700",
-    icon: <AlertCircle className="w-8 h-8 text-amber-500" />,
+    icon: <AlertCircle className="w-6 h-6 text-amber-500" />,
   };
 }
 
@@ -304,15 +304,15 @@ export default function EvaluateOutput({ addAuditLog, updateAuditLog, ruleConfig
           {evalResult && !isEvaluating && displayedVerdict && vs && action && (
             <>
               {/* ── Verdict Banner ── */}
-              <div className={`rounded-xl border-2 p-5 ${vs.banner}`}>
+              <div className={`rounded-lg border p-4 ${vs.banner}`}>
                 <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-3">
                     {vs.icon}
                     <div>
                       <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground mb-1">
                         {overrideLogged ? "Final Decision (Overridden)" : "System Decision"}
                       </p>
-                      <Badge className={`text-base px-4 py-1.5 font-bold ${vs.badge}`} data-testid="badge-verdict">
+                      <Badge className={`text-sm px-3 py-1 font-semibold ${vs.badge}`} data-testid="badge-verdict">
                         {displayedVerdict}
                       </Badge>
                     </div>
@@ -446,8 +446,8 @@ export default function EvaluateOutput({ addAuditLog, updateAuditLog, ruleConfig
 
               {/* ── Override Section ── */}
               {overrideLogged ? (
-                <div className="border-2 border-emerald-200 bg-emerald-50/50 rounded-lg p-4 flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="border border-emerald-200 bg-emerald-50/50 rounded-lg p-4 flex items-start gap-3">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-emerald-800">Override logged to audit</p>
                     <p className="text-xs text-emerald-700 mt-0.5 leading-relaxed">
@@ -471,7 +471,7 @@ export default function EvaluateOutput({ addAuditLog, updateAuditLog, ruleConfig
                   </Button>
                 </div>
               ) : (
-                <div className="border-2 border-dashed rounded-lg p-4 space-y-3 bg-muted/10">
+                <div className="border border-dashed rounded-lg p-4 space-y-3 bg-muted/10">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-0.5">
                       Override Decision

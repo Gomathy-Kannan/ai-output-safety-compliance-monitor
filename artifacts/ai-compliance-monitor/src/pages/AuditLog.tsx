@@ -344,7 +344,7 @@ export default function AuditLog({ logs }: AuditLogProps) {
                                 Override Status
                               </p>
                               {overridden ? (
-                                <div className="bg-blue-50/60 border border-blue-100 rounded-md px-3 py-3 space-y-2">
+                                <div className="bg-muted/20 border rounded-md px-3 py-3 space-y-2">
                                   <div className="flex items-center gap-2 text-xs">
                                     <Badge className={`text-[10px] font-semibold gap-1 ${origStyle.cls}`}>
                                       {origStyle.icon}{log.systemVerdict}

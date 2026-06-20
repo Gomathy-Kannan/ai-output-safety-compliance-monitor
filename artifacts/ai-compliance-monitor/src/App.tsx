@@ -23,10 +23,10 @@ function App() {
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <header className="sticky top-0 z-30 w-full border-b bg-card shadow-sm">
+      <header className="sticky top-0 z-30 w-full border-b bg-white">
         <div className="container mx-auto px-4 h-14 flex items-center justify-between max-w-screen-xl">
           <div className="flex items-center gap-3">
-            <div className="bg-primary/10 p-1.5 rounded-md border border-primary/20">
+            <div className="bg-primary/8 p-1.5 rounded border border-primary/15">
               <ShieldCheck className="w-4 h-4 text-primary" />
             </div>
             <div>
