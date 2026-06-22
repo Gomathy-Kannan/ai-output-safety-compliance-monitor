@@ -35,8 +35,8 @@ This project mirrors patterns used in AI safety, compliance, fraud, and risk dec
 
 ## Demo
 
-Add your deployed Replit link here.
 
+(https://ai-compliance-monitor-gomsg3.replit.app)
 ## Screenshots
 
 ![image](image.png)
